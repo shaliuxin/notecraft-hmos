@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.0.32",
+  "description": "NoteCraft entry module",
+  "main": "",
+  "author": "",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "libnotecraft.so": "file:./src/main/cpp/types/libnotcraft"
+  }
+}

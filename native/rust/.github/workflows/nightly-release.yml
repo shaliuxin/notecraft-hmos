@@ -1,0 +1,445 @@
+# Nightly release: one new patch version a day, published with every platform's packages, and the
+# website (notecraft.cloud and its /demo/) redeployed from the same commit.
+#
+# Runs at 07:00 UTC, which is midnight Mountain Standard Time (UTC-7). GitHub cron has no time
+# zones, so while Mountain Daylight Time is in force the run lands at 01:00 local time.
+#
+# What one run does (docs/releasing.md has the long form):
+#   1. prepare: stops when nothing merged to main since the last release, or when main's own CI is
+#      not green. Otherwise takes the next patch number above the highest published release.
+#      If main already has that version, it tags the checked commit. Otherwise it sets the version,
+#      regenerates the Welcome notebook and lands the bump. It mints a token for the nightly GitHub App
+#      (see Needs), opens a pull request with it, queues it like any other change, and waits for it
+#      to merge, so the bump gets CI before it lands. The App token matters: a pull request opened
+#      with GITHUB_TOKEN gets no CI without a manual approval, and the queue needs the PR's own
+#      checks to pass before it can enter. Then it tags the merged commit v<version>, so main's
+#      version line always matches the latest release. The nightly never pushes to main directly:
+#      main's branch protection requires the merge queue, and a direct push fails (GH006; the
+#      0.0.16 nightly failed this way on 2026-11-20).
+#   2. test: builds and runs the workspace tests on the tagged commit.
+#   3. packaging: the Packaging workflow on the tagged commit (Windows, Linux x86_64 and aarch64,
+#      macOS Apple Silicon and Intel, Android arm64).
+#   4. website: build the tagged commit alongside tests and packaging. After all three pass,
+#      deploy the verified site to production. The web ZIP is also a release asset.
+#   5. release: publishes GitHub Release v<version>, marked latest, with every package and one
+#      SHA256SUMS.txt.
+#
+# Run it by hand from Actions, Nightly release, Run workflow (branch main). Tick "force" to release
+# even when nothing merged since the last release, for example after a failed run.
+#
+# Needs: the AZURE_STATIC_WEB_APPS_API_TOKEN repository secret (already used by Deploy website), and
+# the nightly GitHub App (installed on this repo, Contents and Pull requests read and write) with
+# its App ID and private key in the NIGHTLY_APP_ID and NIGHTLY_APP_PRIVATE_KEY secrets. The App
+# token opens the version-bump pull request: GITHUB_TOKEN cannot, because a pull request it opens
+# gets no CI without a manual approval. The tag push and the release still use GITHUB_TOKEN.
+name: Nightly release
+
+on:
+  schedule:
+    - cron: "0 7 * * *" # 00:00 MST (UTC-7)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Release even if nothing merged to main since the last release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  prepare:
+    name: Decide, bump and tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: write # push the release tag and delete the version branch
+      checks: read # read main's CI result
+      # The version-bump pull request is opened with the nightly App token (see the mint step
+      # below), so this job needs no pull-requests permission for GITHUB_TOKEN.
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Nightly releases run from main only, not $GITHUB_REF"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          # No persisted credential: checkout would store a GITHUB_TOKEN
+          # Authorization header that overrides the App token in the branch
+          # push URL below. Every write in this job carries its own token.
+          persist-credentials: false
+
+      - name: Decide whether to release, and which version
+        id: decide
+        env:
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          # Only published releases advance the patch number. Main may carry a failed attempt's version.
+          published_tags="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1000 \
+            --json tagName --jq '.[].tagName')"
+          cargo_version="$(awk '/^\[/ { p = ($0 == "[workspace.package]"); next } p && $1 == "version" { gsub(/[" ]/, "", $3); print $3; exit }' Cargo.toml)"
+          plan="$(bash .github/scripts/nightly-version.sh "$cargo_version" <<<"$published_tags")"
+          read -r last version needs_bump <<<"$plan"
+          tag="v$version"
+
+          # Has main moved since the last published release?
+          if [ "$last" != none ] && git rev-parse -q --verify "refs/tags/v$last" >/dev/null; then
+            new_commits="$(git rev-list --count "v$last..$head")"
+          else
+            new_commits=unknown
+          fi
+          echo "main $head, last release $last, commits since: $new_commits, next $tag"
+
+          release=true
+          if [ "$new_commits" = 0 ] && [ "$FORCE" != true ]; then
+            release=false
+            echo "Nothing merged to main since v$last: no release tonight." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # A tag left by a failed run (no release behind it) is replaced; any other clash stops here.
+          if [ "$release" = true ] && git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::$tag already has a GitHub Release (maybe a draft). Publish or delete it, then rerun."
+              exit 1
+            fi
+            echo "::warning::$tag exists without a release (an earlier run failed); it will be replaced."
+          fi
+
+          {
+            echo "release=$release"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "needs_bump=$needs_bump"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Require main's CI to be green
+        if: steps.decide.outputs.release == 'true'
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=CI&per_page=100" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last | .conclusion // "missing"')"
+          echo "CI on main $sha: $conclusion"
+          if [ "$conclusion" != success ]; then
+            echo "::error::CI on main ($sha) is '$conclusion', not success. Fix main or wait for CI, then run this workflow again."
+            exit 1
+          fi
+
+      - name: Install Rust
+        if: steps.decide.outputs.release == 'true' && steps.decide.outputs.needs_bump == 'true'
+        run: rustup install
+
+      - name: Set the version and regenerate the Welcome notebook
+        if: steps.decide.outputs.release == 'true' && steps.decide.outputs.needs_bump == 'true'
+        env:
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo xtask version set "$VERSION"
+          # Gate: Cargo.toml must carry exactly this release version before anything builds from it.
+          grep -qx "version = \"$VERSION\"" Cargo.toml || { echo "::error::Cargo.toml does not say $VERSION"; exit 1; }
+          # The Welcome notebook's title carries the version; rebuild it and confirm it is current.
+          cargo run --quiet --locked -p notecraft-demo -- build both
+          cargo xtask demo-check
+          git status --short
+
+      - name: Mint a token for the nightly App
+        id: app-token
+        if: steps.decide.outputs.release == 'true' && steps.decide.outputs.needs_bump == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.NIGHTLY_APP_ID }}
+          private-key: ${{ secrets.NIGHTLY_APP_PRIVATE_KEY }}
+        # The token lives about an hour. It is used only in the next two steps (open the pull
+        # request, enable auto-merge), minutes after minting. The wait loop polls with
+        # GITHUB_TOKEN and the tag push uses GITHUB_TOKEN, so nothing depends on it later.
+
+      - name: Commit the version bump and open its pull request
+        id: pr
+        if: steps.decide.outputs.release == 'true' && steps.decide.outputs.needs_bump == 'true'
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+          VERSION: ${{ steps.decide.outputs.version }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="nightly/release-$TAG"
+          git checkout -B "$branch"
+          git add Cargo.toml Cargo.lock docs/demo/DemoNotebook
+          git commit -q -m "release: v$VERSION" -m "Nightly release of main at $(git rev-parse --short HEAD)."
+          # Push the branch with the App token, to an explicit URL. The checkout stored no
+          # credential (persist-credentials: false), so nothing overrides the App token here.
+          # The push runs the LFS pre-push check over the branch history, and the two large
+          # fixtures are not on the server (404 in nightly run #14), so no fetch can supply
+          # them. The bump commit adds no LFS files, so allow the incomplete push: it skips
+          # a check that cannot pass and uploads nothing new. The missing objects are a
+          # separate repo issue; they must be uploaded from a machine that has them.
+          git -c lfs.allowincompletepush=true push --force "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          # Reuse the pull request from a failed run if one already exists for this branch.
+          pr="$(gh pr list --head "$branch" --base main --json number --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            # gh pr create prints the pull request URL; it has no --json flag.
+            pr_url="$(gh pr create --title "release: v$VERSION" --base main --head "$branch" \
+              --body "Nightly version bump for $TAG, opened by the Nightly release workflow. It sets the workspace version to $VERSION and regenerates the Welcome notebook. The workflow queues it through the merge queue, tags the merged commit, and releases from it.")"
+            pr="$(gh pr view "$pr_url" --json number --jq '.number')"
+          fi
+          {
+            echo "number=$pr"
+            echo "branch=$branch"
+          } >>"$GITHUB_OUTPUT"
+          echo "Version-bump pull request: https://github.com/$GITHUB_REPOSITORY/pull/$pr" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Queue the version bump and wait for it to land
+        id: wait
+        if: steps.decide.outputs.release == 'true' && steps.decide.outputs.needs_bump == 'true'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          # With the merge queue enabled, auto-merge adds the pull request to the queue.
+          # It waits for PR CI, then the queue runs merge-group CI and merges it.
+          # A rerun after a failed run may find auto-merge already on, or the PR merged.
+          # Reads use GITHUB_TOKEN (the job default); only the auto-merge call uses the App
+          # token, minutes after minting, well inside its hour.
+          read -r merged_at has_auto <<<"$(gh pr view "$PR" --json mergedAt,autoMergeRequest --jq '[.mergedAt // "null", (.autoMergeRequest != null)] | @tsv')"
+          if [ "$merged_at" = "null" ] && [ "$has_auto" != "true" ]; then
+            GH_TOKEN="$APP_TOKEN" gh pr merge --auto --merge "$PR"
+          fi
+          # PR CI plus queue CI can take a while; give the merge 150 minutes,
+          # well inside this job's timeout.
+          deadline=$((SECONDS + 150 * 60))
+          while :; do
+            read -r state merged_at <<<"$(gh pr view "$PR" --json state,mergedAt --jq '[.state, (.mergedAt // "null")] | @tsv')"
+            if [ "$merged_at" != "null" ]; then
+              echo "Pull request #$PR merged at $merged_at."
+              break
+            fi
+            if [ "$state" = "CLOSED" ]; then
+              echo "::error::Pull request #$PR was closed without merging. Inspect it, then rerun the nightly."
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Pull request #$PR did not merge within 150 minutes. Inspect it, then rerun the nightly."
+              exit 1
+            fi
+            sleep 60
+          done
+          echo "merged_commit=$(gh pr view "$PR" --json mergeCommit --jq '.mergeCommit.oid')" >>"$GITHUB_OUTPUT"
+
+      - name: Tag the merged commit
+        id: tag
+        if: steps.decide.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+          VERSION: ${{ steps.decide.outputs.version }}
+          NEEDS_BUMP: ${{ steps.decide.outputs.needs_bump }}
+          MERGED_SHA: ${{ steps.wait.outputs.merged_commit }}
+          VERSION_BRANCH: ${{ steps.pr.outputs.branch }}
+        run: |
+          set -euo pipefail
+          if [ "$NEEDS_BUMP" = true ]; then
+            sha="${MERGED_SHA:?Missing merged version commit}"
+          else
+            # The checked-out main commit already has the version and passed the CI check.
+            sha="$(git rev-parse HEAD)"
+          fi
+          # Fetch needs no credential: the repository is public.
+          git fetch origin main --tags --force
+          # The merged commit must carry the release version.
+          git show "$sha:Cargo.toml" | grep -qx "version = \"$VERSION\"" || { echo "::error::merged commit $sha does not say $VERSION"; exit 1; }
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" tag -f -a "$TAG" -m "NoteCraft $TAG" "$sha"
+          # The checkout stored no credential, so the tag push and the branch delete
+          # carry GITHUB_TOKEN in the URL.
+          git -c lfs.allowincompletepush=true push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$TAG"
+          if [ -n "$VERSION_BRANCH" ]; then
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" --delete "$VERSION_BRANCH" || true
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "### NoteCraft $TAG (\`$(git rev-parse --short "$sha")\`)" >>"$GITHUB_STEP_SUMMARY"
+
+  i18n-audit:
+    name: i18n audit (warning only)
+    # No `needs`: this runs every night, even when there is no release,
+    # so missing locale entries surface within a day of landing.
+    # `continue-on-error` keeps it a warning: the job shows orange when
+    # the audit fails, but the run stays green and no release job
+    # depends on this one.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup install
+      - name: i18n audit
+        run: cargo xtask i18n-audit
+  
+  test:
+    name: Build and test the tagged commit
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - name: Install Linux build dependencies
+        run: bash .github/scripts/linux-deps.sh test
+      - name: Install Rust
+        run: rustup install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: false
+      - name: Build workspace
+        run: cargo build --workspace --locked --timings
+      - name: Run workspace tests
+        run: cargo test --workspace --locked --timings
+      - name: Upload Cargo compilation timings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cargo-timings-tagged-linux-${{ github.run_attempt }}
+          path: target/cargo-timings/cargo-timing-*.html
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Welcome notebook matches the version
+        run: cargo xtask demo-check
+
+  packaging:
+    name: Packaging
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/packaging.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+    # The Android release key, when the repository has one (packaging.yml).
+    secrets: inherit
+
+  website:
+    name: Build website
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/website-pipeline.yml
+    with:
+      deploy: false
+      ref: ${{ needs.prepare.outputs.sha }}
+      artifact-name: notecraft-web
+      upload-site: true
+
+  website-deploy:
+    name: Deploy website
+    needs: [prepare, test, packaging, website]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/website-deploy.yml
+    with:
+      artifact-id: ${{ needs.website.outputs.site-artifact-id }}
+      site-sha256: ${{ needs.website.outputs.site-sha256 }}
+      source-sha: ${{ needs.prepare.outputs.sha }}
+      version: ${{ needs.prepare.outputs.version }}
+    secrets:
+      AZURE_STATIC_WEB_APPS_API_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+
+  release:
+    name: Publish the GitHub Release
+    needs: [prepare, test, packaging, website-deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # the release
+      actions: read # download this run's artifacts
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      # First, so that its clean does not remove the files gathered below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: notecraft-*
+          path: artifacts
+
+      - name: Gather the files and write SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir dist
+          # Each platform's artifact may carry its own checksum file; one combined list replaces them.
+          find artifacts -type f ! -name SHA256SUMS.txt -exec cp -n -t dist {} +
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          for want in windows-x64.msi windows-x64-portable.zip linux-x86_64.tar.gz linux-x86_64.AppImage \
+            linux-x86_64.AppImage.zsync linux-x86_64.deb linux-x86_64.rpm linux-aarch64.tar.gz linux-aarch64.AppImage \
+            linux-aarch64.AppImage.zsync linux-aarch64.deb \
+            linux-aarch64.rpm macos-aarch64.dmg macos-x86_64.dmg macos-aarch64.zip macos-x86_64.zip \
+            android-arm64.apk "web-${{ needs.prepare.outputs.version }}.zip"; do
+            ls dist | grep -q -- "$want\$" || { echo "::error::no *$want in the release files"; exit 1; }
+          done
+
+      - name: Sign the Linux checksum list
+        # Adds SHA256SUMS.txt.asc and the public key. Without the secrets the release is
+        # published unsigned, with a warning, as the Windows signing step does.
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: bash packaging/linux/sign-checksums.sh dist
+
+      - name: Publish the release
+        env:
+          ANDROID_SIGNING: ${{ needs.packaging.outputs.android-signing }}
+        run: |
+          set -euo pipefail
+          if [ "$ANDROID_SIGNING" = release ]; then
+            android="The Android APK (\`android-arm64.apk\`, 64-bit ARM, Android 8 or later) is signed with the project's release key, so each nightly updates the last one in place. Allow installs from your browser or file manager to install it."
+          else
+            android="The Android APK (\`android-arm64.apk\`, 64-bit ARM, Android 8 or later) is signed with a key made for this build only, so it cannot update an APK from another night in place: Android asks to uninstall first, and uninstalling removes notebooks kept in NoteCraft's own storage unless you choose to keep the app's data. Copy notebooks off the phone (Android/data/com.alientechsoftware.notecraft/files/NoteCraft) before switching builds."
+          fi
+          notes="**Alpha nightly build.** NoteCraft is not a finished product. It has had little use, and the folder format can still change. Keep a backup of any notebook you care about.
+
+          Built automatically from \`main\`. The web build is live at https://notecraft.cloud/demo/.
+
+          The desktop files are **not signed**. Windows SmartScreen may show \"Windows protected your PC\": choose More info, then Run anyway. macOS may say the app is from an unidentified developer: right-click it and choose Open. Check a download against \`SHA256SUMS.txt\`, or with \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`.
+
+          $android
+
+          Your notebooks are plain folders, and no desktop installer or uninstall touches them. Report bugs at https://github.com/${GITHUB_REPOSITORY}/issues. What is missing is listed in docs/gaps.md."
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "NoteCraft $TAG" --notes "$notes" --generate-notes
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >>"$GITHUB_STEP_SUMMARY"

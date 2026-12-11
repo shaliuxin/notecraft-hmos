@@ -1,0 +1,273 @@
+//! Regression coverage for literal text at persistence and live-editing boundaries.
+use super::*;
+use notecraft_model::PageFormat;
+
+fn literal(text: &str) -> Block {
+    Block::Paragraph(vec![Span { text: text.into(), ..Default::default() }], Vec::new())
+}
+
+#[test]
+fn entering_and_leaving_literal_text_does_not_add_storage_escapes() {
+    let original = r"世界 *literal* $5 or $6 [x](y) C:\Users\angel \*";
+    let mut block = literal(original);
+    for suffix in ["!", "!!", "!!!"] {
+        assert_eq!(caret_text(&block), format!("{original}{}", "!".repeat(suffix.len() - 1)));
+        set_caret_text(&mut block, &format!("{original}{suffix}"));
+        assert_eq!(block, literal(&format!("{original}{suffix}")));
+        for format in PageFormat::ALL {
+            assert_eq!(preview::blocks_for(format, &to_body(format, &[block.clone()])), [block.clone()]);
+        }
+    }
+}
+
+#[test]
+fn literal_image_syntax_stays_text_beside_a_real_image() {
+    let mut block = Block::Paragraph(
+        vec![
+            Span { text: "![picture](asset.png) ".into(), ..Default::default() },
+            Span { text: "picture".into(), image: Some("asset.png".into()), ..Default::default() },
+        ],
+        Vec::new(),
+    );
+    let wanted = "![picture](asset.png) \u{fffc}";
+    assert_eq!(caret_text(&block), wanted);
+    set_caret_text(&mut block, &format!("{wanted}!"));
+    let Block::Paragraph(spans, _) = block else { panic!("paragraph") };
+    assert_eq!(spans.iter().filter(|s| s.image.is_some()).count(), 1);
+    assert_eq!(spans[0].text, "![picture](asset.png) ");
+}
+
+#[test]
+fn unicode_click_offsets_include_font_tags_but_no_literal_escapes() {
+    let spans = vec![
+        Span { text: "*literal* ".into(), ..Default::default() },
+        Span { text: "مرحبا".into(), font_size: Some(18), underline: true, ..Default::default() },
+    ];
+    let source = block_text(&Block::Paragraph(spans.clone(), Vec::new()));
+    for (at, character) in "*literal* مرحبا".chars().enumerate() {
+        assert_eq!(source.chars().nth(over_marks(&spans, at)), Some(character), "character {at}");
+    }
+}
+
+#[test]
+fn changing_kind_and_task_tag_preserves_literal_spans() {
+    let original = literal(r"*literal* $5 or $6 [x](y) C:\Users\name");
+    let mut blocks = vec![original.clone()];
+    assert!(set_kind(&mut blocks, 0, "bullet"));
+    assert!(set_kind(&mut blocks, 0, "bullet"));
+    assert_eq!(blocks.as_slice(), std::slice::from_ref(&original));
+    assert!(set_tag(&mut blocks, 0, Tag::ToDo));
+    assert!(set_tag(&mut blocks, 0, Tag::ToDo));
+    assert_eq!(blocks, [original]);
+}
+
+#[test]
+fn splitting_and_joining_preserves_both_literal_halves() {
+    let original = "before *literal* $5 or $6";
+    let mut blocks = vec![literal(original)];
+    let mut caret = Some(Caret { text: original.into(), selection: (7, 7), ..Default::default() });
+    let mut changed = Changed::default();
+    apply(Action::Split(0), &mut blocks, &mut caret, &mut changed);
+    assert_eq!(blocks, [literal("before "), literal("*literal* $5 or $6")]);
+    apply(Action::JoinBack(1), &mut blocks, &mut caret, &mut changed);
+    assert_eq!(block_text(&blocks[0]), original);
+    let Block::Paragraph(spans, _) = &blocks[0] else { panic!("paragraph") };
+    assert!(spans.iter().all(|s| !s.italic && !s.math && s.link.is_none()));
+}
+
+#[test]
+fn editing_and_reentering_a_table_cell_preserves_literal_text() {
+    let original = r"*literal* C:\Users\name $5 or $6";
+    let mut blocks = vec![Block::Table { head: vec![vec![Span { text: original.into(), ..Default::default() }]], rows: vec![], emoji: Vec::new() }];
+    let mut caret = None;
+    let mut changed = Changed::default();
+    for suffix in ["!", "!!"] {
+        apply(Action::EnterCell(0, (0, 0)), &mut blocks, &mut caret, &mut changed);
+        let text = format!("{original}{suffix}");
+        caret.as_mut().expect("cell caret").text = text.clone();
+        apply(Action::SetCell(0, (0, 0), text.clone()), &mut blocks, &mut caret, &mut changed);
+        apply(Action::Leave, &mut blocks, &mut caret, &mut changed);
+        assert_eq!(cell_text(&blocks[0], (0, 0)), Some(text.clone()));
+        let Block::Table { head, .. } = &blocks[0] else { panic!("table") };
+        assert_eq!(head[0], [Span { text, ..Default::default() }]);
+    }
+}
+
+fn frame(ctx: &egui::Context, blocks: &mut Vec<Block>, caret: &mut Option<Caret>, events: Vec<egui::Event>) {
+    let tokens = crate::theme::Theme { mode: crate::theme::Mode::Light, accent: crate::theme::Accent::Default }.tokens();
+    let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            show(ui, blocks, caret, std::path::Path::new("."), &tokens, None, &mut Default::default(), &Default::default(), &mut None, "");
+        });
+    });
+    output.textures_delta.clear();
+    fn check(shape: &egui::Shape) {
+        match shape {
+            egui::Shape::Text(text) => {
+                let job = &text.galley.job;
+                if let Some(at) = job.text.find("*literal*") {
+                    let end = at + "*literal*".len();
+                    for section in &job.sections {
+                        let (start, stop) = (usize::from(section.byte_range.start), usize::from(section.byte_range.end));
+                        if start < end && stop > at {
+                            assert!(!section.format.italics, "literal stars must stay literal in the widget");
+                        }
+                    }
+                }
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    check(shape)
+                }
+            }
+            _ => {}
+        }
+    }
+    for shape in &output.shapes {
+        check(&shape.shape)
+    }
+}
+
+#[test]
+fn the_real_widget_keeps_literals_across_edits_and_accepts_new_markdown() {
+    let original = "世界 *literal* $5 or $6 [x](y) ";
+    let mut blocks = vec![literal(original)];
+    let mut caret = Some(Caret { text: caret_text(&blocks[0]), focus: true, ..Default::default() });
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut blocks, &mut caret, vec![]);
+    for c in "**bold**".chars() {
+        frame(&ctx, &mut blocks, &mut caret, vec![egui::Event::Text(c.to_string())]);
+    }
+    let mut changed = Changed::default();
+    apply(Action::Leave, &mut blocks, &mut caret, &mut changed);
+    let Block::Paragraph(spans, _) = &blocks[0] else { panic!("paragraph") };
+    assert_eq!(spans.iter().map(|s| s.text.as_str()).collect::<String>(), format!("{original}bold"));
+    assert!(spans.iter().any(|s| s.bold && s.text == "bold"));
+    apply(Action::Move(0), &mut blocks, &mut caret, &mut changed);
+    assert_eq!(caret.as_ref().expect("returned caret").text, format!("{original}bold"));
+}
+
+#[test]
+fn replacing_a_selected_literal_uses_the_new_characters_identity() {
+    let mut blocks = vec![literal("*literal*")];
+    let mut caret = Some(Caret { text: caret_text(&blocks[0]), focus: true, ..Default::default() });
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut blocks, &mut caret, vec![]);
+    let restore_id = restore_selection_id(&ctx);
+    ctx.data_mut(|data| data.insert_temp(restore_id, (0usize, 0usize, 9usize)));
+    frame(&ctx, &mut blocks, &mut caret, vec![]);
+    frame(&ctx, &mut blocks, &mut caret, vec![egui::Event::Text("**bold**".into())]);
+    let Block::Paragraph(spans, _) = &blocks[0] else { panic!("paragraph") };
+    assert_eq!(spans.as_slice(), &[Span { text: "bold".into(), bold: true, ..Default::default() }]);
+}
+
+#[test]
+fn formatted_text_enters_the_editor_as_visible_runs() {
+    let block = Block::Paragraph(
+        vec![
+            Span { text: "Testing ".into(), ..Default::default() },
+            Span { text: "wierd".into(), font_family: Some("Bahnschrift".into()), ..Default::default() },
+            Span { text: " html tags".into(), ..Default::default() },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(caret_text(&block), "Testing wierd html tags");
+
+    let mut edited = block.clone();
+    set_caret_text(&mut edited, "Testing weird html tags");
+    let Block::Paragraph(spans, _) = edited else { panic!("paragraph") };
+    assert_eq!(spans.iter().map(|span| span.text.as_str()).collect::<String>(), "Testing weird html tags");
+    assert!(spans.iter().any(|span| span.text == "weird" && span.font_family.as_deref() == Some("Bahnschrift")));
+}
+
+#[test]
+fn markdown_marks_do_not_enter_the_normal_editor_as_source() {
+    let block = Block::Paragraph(
+        vec![
+            Span { text: "plain ".into(), ..Default::default() },
+            Span { text: "bold".into(), bold: true, ..Default::default() },
+            Span { text: " italic".into(), italic: true, ..Default::default() },
+            Span { text: " struck".into(), strike: true, ..Default::default() },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(caret_text(&block), "plain bold italic struck");
+
+    let mut caret = Some(Caret { text: caret_text(&block), focus: true, ..Default::default() });
+    let mut changed = Changed::default();
+    apply(Action::Move(0), &mut vec![block], &mut caret, &mut changed);
+}
+
+#[test]
+fn deleting_across_blocks_keeps_literal_identity_from_the_last_block() {
+    let literal = "*literal* $5 or $6";
+    let mut blocks = vec![
+        Block::Paragraph(vec![Span { text: "before left".into(), ..Default::default() }], Vec::new()),
+        Block::Paragraph(vec![Span { text: literal.into(), ..Default::default() }], Vec::new()),
+    ];
+    let (block, at) = delete_span(&mut blocks, Across { from: (0, "before ".len()), to: (1, 0) });
+    assert_eq!((block, at), (0, "before ".chars().count()));
+    assert_eq!(blocks, vec![Block::Paragraph(vec![Span { text: format!("before {literal}"), ..Default::default() }], Vec::new())]);
+}
+
+#[test]
+fn linking_mixed_words_keeps_each_words_own_formatting() {
+    // #802: linking `**Bold** plain` must not bold `plain`, and unlinking keeps both marks.
+    let mut block = Block::Paragraph(
+        vec![Span { text: "Bold".into(), bold: true, ..Default::default() }, Span { text: " plain".into(), ..Default::default() }],
+        Vec::new(),
+    );
+    let mut caret = Caret { text: caret_text(&block), focus: true, ..Default::default() };
+    caret.link_words(&block, (0, 10), Some("notecraft:/page"));
+    caret.write(&mut block);
+    assert_eq!(
+        spans_of(&block).expect("spans"),
+        [
+            Span { text: "Bold".into(), bold: true, link: Some("notecraft:/page".into()), ..Default::default() },
+            Span { text: " plain".into(), link: Some("notecraft:/page".into()), ..Default::default() },
+        ]
+    );
+    assert_eq!(caret.selection, (10, 10));
+
+    let mut caret = Caret { text: caret_text(&block), focus: true, ..Default::default() };
+    caret.link_words(&block, (0, 10), None);
+    caret.write(&mut block);
+    assert_eq!(
+        spans_of(&block).expect("spans"),
+        [Span { text: "Bold".into(), bold: true, ..Default::default() }, Span { text: " plain".into(), ..Default::default() }]
+    );
+}
+
+#[test]
+fn editor_review_fixes_linked_fresh_text_survives_more_typing() {
+    let mut block = Block::Paragraph(Vec::new(), Vec::new());
+    let mut caret = Caret { text: "hello world".into(), focus: true, ..Default::default() };
+    caret.write(&mut block);
+    caret.link_words(&block, (6, 11), Some("notecraft:/page"));
+    caret.write(&mut block);
+    caret.text.push('!');
+    caret.write(&mut block);
+    let spans = spans_of(&block).expect("paragraph");
+    assert!(spans.iter().any(|span| span.text.starts_with("world") && span.link.as_deref() == Some("notecraft:/page")));
+    assert!(spans.iter().any(|span| span.text == "hello " && span.link.is_none()));
+}
+
+#[test]
+fn editor_review_fixes_clear_line_and_cell_keep_links_separate() {
+    let link = |text: &str, href: &str| Span { text: text.into(), link: Some(href.into()), bold: true, ..Default::default() };
+    let words =
+        vec![link("First", "notecraft:/a"), link("Second", "notecraft:/b"), Span { text: "plain".into(), italic: true, ..Default::default() }];
+    let mut block = Block::Paragraph(words.clone(), Vec::new());
+    let mut caret = Caret { text: caret_text(&block), ..Default::default() };
+    caret.clear_marks(&mut block);
+    let expected = [
+        Span { text: "First".into(), link: Some("notecraft:/a".into()), ..Default::default() },
+        Span { text: "Second".into(), link: Some("notecraft:/b".into()), ..Default::default() },
+        Span { text: "plain".into(), ..Default::default() },
+    ];
+    assert_eq!(spans_of(&block).expect("paragraph"), expected);
+    let mut table = Block::Table { head: vec![words], rows: Vec::new(), emoji: Vec::new() };
+    let mut caret = Caret { cell: Some((0, 0)), text: cell_text(&table, (0, 0)).expect("header cell"), ..Default::default() };
+    caret.clear_marks(&mut table);
+    assert_eq!(cell_spans_mut(&mut table, (0, 0)).expect("header cell").as_slice(), expected);
+}

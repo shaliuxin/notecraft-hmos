@@ -1,0 +1,7 @@
+{
+  "modelVersion": "26.0.0",
+  "description": "NoteCraft native egui note-taking app",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

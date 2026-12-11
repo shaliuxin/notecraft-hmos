@@ -1,0 +1,17 @@
+[package]
+name = "arboard"
+version = "3.7.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Minimal arboard shim for the NoteCraft HarmonyOS port: clipboard is owned by Ark/native (task #4 host seam)."
+
+[lib]
+name = "arboard"
+
+# workspace.dependencies requests these features; they must exist on the patched crate.
+# On OHOS they are empty no-ops: no Wayland data-control / image backend exists here;
+# the system clipboard is reached through the ArkTS pasteboard seam instead.
+[features]
+image-data = []
+wayland-data-control = []

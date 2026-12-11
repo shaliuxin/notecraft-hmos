@@ -1,0 +1,38 @@
+[alias]
+xtask = "run --package xtask --"
+
+# HarmonyOS (OHOS) cross-link configuration for the local DevEco Studio SDK.
+#
+# The OHOS native toolchain ships a clang.exe plus a sysroot. On Windows the
+# `*-unknown-linux-ohos-clang` wrappers are POSIX shell scripts, so rustc must
+# be pointed directly at clang.exe with an explicit --target and -sysroot.
+#
+# Paths use the space-free junction C:\ohosnative (created by scripts/build_native.sh
+# when the real SDK path contains a space, e.g. "C:\Program Files\Huawei\..."),
+# because cc-rs word-splits CFLAGS and a spaced --sysroot breaks.
+#
+# 与 anicraft 鸿蒙移植同一模式（已真机验证）。
+#
+# 陷阱（notecraft 实撞，anicraft 依赖树无 rten/onenote_parser 所以没遇到）：
+# 依赖 crate 若声明 crate-type 含 "cdylib"（rten 0.28 / onenote_parser 2.1 都是），
+# cargo 会为 OHOS target 链接出 .so，触发 clang 链接步骤；clang 驱动按 PATH 找裸名
+# `ld` 作默认链接器，Git Bash 环境里 Strawberry Perl 的 C:/Strawberry/c/bin/ld.exe
+# 会抢在 NDK 前面（NDK llvm/bin 只有 ld.lld.exe，没有裸名 ld.exe），老 GNU ld 不认
+# `--eh-frame-hdr` 直接失败。`-fuse-ld=lld` 让 clang 找 `ld.lld`（它自己的 bin 目录里
+# 就有 ld.lld.exe），链接确定性回到 NDK 工具链。
+
+[target.aarch64-unknown-linux-ohos]
+linker = "C:/ohosnative/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=aarch64-linux-ohos",
+  "-C", "link-arg=--sysroot=C:/ohosnative/sysroot",
+  "-C", "link-arg=-fuse-ld=lld",
+]
+
+[target.x86_64-unknown-linux-ohos]
+linker = "C:/ohosnative/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=x86_64-linux-ohos",
+  "-C", "link-arg=--sysroot=C:/ohosnative/sysroot",
+  "-C", "link-arg=-fuse-ld=lld",
+]

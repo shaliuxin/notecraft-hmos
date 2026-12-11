@@ -1,0 +1,124 @@
+name: Coverage backstop
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: coverage-backstop-main
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # Only trusted pushes can file issues. Fork artifacts are never opened here.
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Report missing coverage and close recovered alerts
+        run: |
+          set -euo pipefail
+          # Ignore CI runs already in progress when this workflow first lands.
+          source=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/.github/workflows/ci.yml?ref=$SOURCE_SHA")
+          if ! grep -Fxq '  coverage-floor:' <<< "$source"; then
+            exit 0
+          fi
+          is_current_attempt() {
+            local head attempt_status
+            head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || exit 1
+            attempt_status=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '[.run_attempt, .status] | @tsv') || exit 1
+            [[ "$head" == "$SOURCE_SHA" && "$attempt_status" == "$RUN_ATTEMPT"$'\t'completed ]]
+          }
+          if ! is_current_attempt; then
+            echo "Coverage report superseded by a newer commit or CI attempt."
+            exit 0
+          fi
+          # Match CI retry's exclusions and eligibility. The transient absence of a macOS
+          # artifact from an unassigned runner is not a coverage regression.
+          macos_runner_outage=false
+          retry_expected=false
+          if [[ "$RUN_CONCLUSION" == failure ]]; then
+            jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" |
+              jq -s '[.[].jobs[] | select(.name != "CI" and .name != "Coverage floor")
+                     | select(.conclusion != "success" and .conclusion != "skipped")]')
+            if jq -e 'any(.[]; .name == "build/test (macos)" and .conclusion == "cancelled" and (.runner_name // "") == "")' <<< "$jobs" >/dev/null; then
+              macos_runner_outage=true
+              if (( RUN_ATTEMPT < 3 )) &&
+                jq -e 'all(.[]; .conclusion == "cancelled" and (.runner_name // "") == "")' <<< "$jobs" >/dev/null; then
+                retry_expected=true
+              fi
+            fi
+          fi
+          for platform in linux windows macos; do
+            title="CI coverage needs attention on $platform"
+            issue=$(gh issue list --repo "$REPO" --state open --label bug --search "$title in:title" --json author,title,number \
+              --jq "map(select(.title == \"$title\" and (.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\"))) | first | .number // empty")
+            dir=$(mktemp -d)
+            report="$dir/coverage-summary.json"
+            if gh run download "$RUN_ID" --repo "$REPO" --name "coverage-$platform" --dir "$dir" &&
+              counts=$(jq -er '
+                .data[0].totals.lines
+                | select(.covered | type == "number")
+                | select(.count | type == "number")
+                | select(.count > 0 and .covered >= 0 and .covered <= .count)
+                | select(.covered == (.covered | floor) and .count == (.count | floor))
+                | [.covered, .count] | @tsv
+              ' "$report"); then
+              read -r covered count <<< "$counts"
+              if (( covered * 5 >= count * 4 )); then
+                if [[ -n "$issue" ]]; then
+                  is_current_attempt || exit 0
+                  resolution=$(printf 'Coverage recovered on main: %s of %s source lines covered.\n\n[CI run %s](%s)' "$covered" "$count" "$RUN_ID" "$RUN_URL")
+                  gh issue close "$issue" --repo "$REPO" --reason completed --comment "$resolution"
+                fi
+                continue
+              fi
+              evidence="Covered $covered of $count source lines, below the 80% floor."
+            else
+              evidence="No valid line coverage report was available."
+              if [[ "$platform" == macos && "$macos_runner_outage" == true ]]; then
+                if [[ "$retry_expected" == true ]]; then
+                  # Both workflows start on completion; the issue reporter can run before
+                  # the retry is requested. Wait only for it to start, not for CI to finish.
+                  # The next completed attempt checks the actual report. If retry cannot
+                  # start, still alert rather than silently losing the coverage signal.
+                  for (( poll=0; poll<12; poll++ )); do
+                    if ! is_current_attempt; then
+                      echo "A newer CI attempt or main commit will supply macOS coverage."
+                      exit 0
+                    fi
+                    sleep 10
+                  done
+                fi
+                evidence="No valid line coverage report was available: the macOS job was cancelled before a hosted runner picked it up (attempt $RUN_ATTEMPT)."
+              fi
+            fi
+            is_current_attempt || exit 0
+            body=$(printf '%s\n\nSource commit %s.\n\n[CI run %s](%s)\n' "$evidence" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL")
+            if [[ -n "$issue" ]]; then
+              if ! gh issue view "$issue" --repo "$REPO" --json body,comments --jq '.body, .comments[].body' | grep -F "[CI run $RUN_ID]($RUN_URL)" > /dev/null; then
+                gh issue comment "$issue" --repo "$REPO" --body "$body"
+              fi
+            else
+              gh issue create --repo "$REPO" --title "$title" --label bug --body "$body"
+            fi
+          done

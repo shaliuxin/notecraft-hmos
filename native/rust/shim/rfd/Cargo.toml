@@ -1,0 +1,17 @@
+[package]
+name = "rfd"
+version = "0.15.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Minimal rfd shim for the NoteCraft HarmonyOS port: file dialogs are routed to ArkTS (task #4 host seam)."
+
+[lib]
+name = "rfd"
+
+# workspace.dependencies requests these features; they must exist on the patched crate.
+# On OHOS they are empty no-ops: the real rfd backends (xdg-portal / tokio async) have no
+# OHOS implementation, and file dialogs go through the ArkTS DocumentViewPicker seam instead.
+[features]
+xdg-portal = []
+tokio = []

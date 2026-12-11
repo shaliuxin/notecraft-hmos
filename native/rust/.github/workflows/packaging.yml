@@ -1,0 +1,404 @@
+name: Packaging
+
+# Packaging produces reviewable artifacts; it does not create or publish a GitHub Release.
+# Run it by hand, or let the Nightly release workflow call it on the commit it tagged.
+#
+# Android: the APK is signed with the release key when the ANDROID_KEYSTORE_BASE64 and
+# ANDROID_KEYSTORE_PASSWORD secrets exist (ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD are
+# optional), and otherwise with a key made for that one build; the android-signing output says
+# which ("release" or "throwaway"), so the release notes can say so. docs/releasing.md has more.
+on:
+  workflow_dispatch:
+    inputs:
+      android_only:
+        description: Build and smoke-test Android only
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit, tag or branch to package (empty: the caller's commit)"
+        type: string
+        required: false
+        default: ""
+    outputs:
+      android-signing:
+        description: "How the APK was signed: release or throwaway"
+        value: ${{ jobs.android.outputs.signing }}
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  linux:
+    if: ${{ inputs.android_only != true }}
+    name: Linux ${{ matrix.arch }} packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            nfpm: Linux_x86_64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            nfpm: Linux_arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      # appimagetool is itself an AppImage. The runners have no FUSE, so it unpacks itself instead.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          # Manual packaging can select a commit from before the shared setup script.
+          if [[ -f .github/scripts/linux-deps.sh ]]; then
+            bash .github/scripts/linux-deps.sh packaging
+          else
+            sudo timeout --kill-after=20s 5m apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo timeout --kill-after=20s 20m apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev libfontconfig1-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers file flatpak flatpak-builder elfutils zstd zsync
+          fi
+      - name: Install nfpm and appimagetool
+        run: |
+          set -eu
+          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_${{ matrix.nfpm }}.tar.gz" | sudo tar -xz -C /usr/local/bin nfpm
+          sudo curl -sSfL -o /usr/local/bin/appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${{ matrix.arch }}.AppImage"
+          sudo chmod +x /usr/local/bin/appimagetool
+          nfpm --version
+          appimagetool --version
+      - name: Install Rust
+        run: rustup install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: false
+      - name: Build the tarball, AppImage, deb and rpm
+        run: packaging/linux/package.sh --formats "tar appimage deb rpm"
+      - name: Verify the package
+        run: packaging/linux/test.sh
+        env:
+          NOTECRAFT_TEST_ARCH: "0"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/linux/*.tar.gz
+            dist/linux/*.AppImage
+            dist/linux/*.AppImage.zsync
+            dist/linux/*.deb
+            dist/linux/*.rpm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notecraft-linux-${{ matrix.arch }}
+          compression-level: 0
+          path: |
+            dist/linux/*.tar.gz
+            dist/linux/*.AppImage
+            dist/linux/*.AppImage.zsync
+            dist/linux/*.deb
+            dist/linux/*.rpm
+          if-no-files-found: error
+      # The Arch package and the Flatpak bundle are new formats. They build after the formats above are uploaded,
+      # and a failure here is reported without holding back the nightly website and release.
+      - name: Build the Arch package and Flatpak bundle
+        id: extra
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          packaging/linux/package.sh --skip-build --formats "arch flatpak"
+          NOTECRAFT_TEST_ARCH=1 packaging/linux/test.sh
+          flatpak install --user -y --noninteractive --reinstall dist/linux/*.flatpak
+          flatpak run --command=notecraft com.alientechsoftware.notecraft --version
+          flatpak run --command=sh com.alientechsoftware.notecraft -c '
+            test -f /app/share/notecraft/demo/welcome-to-notecraft/html/00-start/welcome/index.html &&
+            test -f /app/share/notecraft/demo/welcome-to-notecraft/cmgfm/00-start/welcome/index.md
+          '
+      - name: Attest the Arch package and Flatpak bundle
+        if: steps.extra.outcome == 'success'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/linux/*.pkg.tar.zst
+            dist/linux/*.flatpak
+      - if: steps.extra.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notecraft-linux-${{ matrix.arch }}-extra
+          compression-level: 0
+          path: |
+            dist/linux/*.pkg.tar.zst
+            dist/linux/*.flatpak
+          if-no-files-found: error
+      - name: Report a failed Arch or Flatpak build
+        if: steps.extra.outcome == 'failure'
+        run: echo "::warning::the Arch package or Flatpak bundle failed for ${{ matrix.arch }}; the release goes out without them"
+
+  windows:
+    if: ${{ inputs.android_only != true }}
+    name: Windows x64 package
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Rust
+        shell: bash
+        run: rustup install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: false
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+      - name: Build the installer and portable zip
+        shell: pwsh
+        env:
+          # sign.ps1 signs the exe and the MSI when these are set; otherwise it warns and leaves them unsigned.
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: ./packaging/windows/package.ps1
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/release/*.msi
+            dist/release/*.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notecraft-windows-x64
+          compression-level: 0
+          path: dist/release/*
+          if-no-files-found: error
+
+  macos:
+    if: ${{ inputs.android_only != true }}
+    name: macOS ${{ matrix.arch }} package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: false
+      - name: Build app, DMG and CLI archive
+        run: packaging/OSX/package.sh --arch "${{ matrix.arch }}"
+      - name: Reject stale or changed binaries
+        run: packaging/OSX/test-stale.sh "${{ matrix.arch }}"
+      - name: Reject mismatched source provenance
+        run: bash packaging/OSX/test-provenance.sh
+      - name: Verify package contents and mounted DMG
+        run: packaging/OSX/verify.sh "${{ matrix.arch }}"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/macos/*.dmg
+            dist/macos/*.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notecraft-macos-${{ matrix.arch }}
+          compression-level: 0
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.zip
+          if-no-files-found: error
+
+  android:
+    name: Android arm64 APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      signing: ${{ steps.key.outputs.signing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Restore pinned cargo-ndk
+        id: cargo-ndk
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-ubuntu24-${{ runner.arch }}-${{ hashFiles('android/ci-setup.sh', 'rust-toolchain.toml') }}
+      - name: Install the Android SDK packages, the Rust target and cargo-ndk
+        run: bash android/ci-setup.sh
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: android
+          save-if: false
+      - name: Write the release key, when there is one
+        id: key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/notecraft-release.keystore"
+            echo "ANDROID_KEYSTORE=$RUNNER_TEMP/notecraft-release.keystore" >> "$GITHUB_ENV"
+            echo "signing=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a key made for this build only, so it cannot update an earlier APK in place."
+            echo "signing=throwaway" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash android/build.sh
+      - name: Verify the APK
+        run: bash android/test.sh
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/notecraft-release.keystore"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/android/*.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notecraft-android-arm64
+          compression-level: 0
+          path: dist/android/*.apk
+          if-no-files-found: error
+
+  android-smoke:
+    name: Android smoke check (x86_64 emulator)
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # New (issue #676): a failure is reported without holding back the nightly release.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Restore pinned cargo-ndk
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-ubuntu24-${{ runner.arch }}-${{ hashFiles('android/ci-setup.sh', 'rust-toolchain.toml') }}
+      - name: Install the Android SDK packages, the Rust target and cargo-ndk
+        run: bash android/ci-setup.sh
+      - name: Add the x86_64 Rust target
+        run: rustup target add x86_64-linux-android
+      - name: Build the x86_64 APK, which the emulator runs natively
+        env:
+          NOTECRAFT_ANDROID_ABI: x86_64
+        run: bash android/build.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: notecraft-android-arm64
+          path: dist/android
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise both APKs on an Android 15 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          # Use a software Vulkan device for the headless runner.
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash android/smoke.sh && SMOKE_REPORT=dist/android/smoke-report-arm64.txt bash android/smoke.sh "$(ls dist/android/*-android-arm64.apk)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: notecraft-android-smoke
+          path: |
+            dist/android/smoke-*.txt
+            dist/android/smoke-failure.png
+          if-no-files-found: ignore
+
+  freebsd:
+    if: ${{ inputs.android_only != true }}
+    name: FreeBSD x86_64 package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    # A new format: a failure is reported without holding back the nightly website and release.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Build FreeBSD tarball in FreeBSD VM
+        uses: step-security/freebsd-vm@a2f5754275f7b0d5cea7f2762c9960727950f128 # v1.5.9
+        with:
+          release: "15.1"
+          usesh: true
+          cpu: 4
+          mem: 12288
+          copyback: true
+          prepare: |
+            pkg install -y bash cmake pkgconf rust libxkbcommon wayland libX11 libXcursor libXrandr libXi gtk3 fontconfig freetype2 vulkan-loader
+          run: |
+            bash packaging/freebsd/package.sh
+      # Check what came back from the VM before it is attested: exactly the one archive this version names, with the
+      # binary, the desktop files and both Welcome notebook formats, and no absolute or parent paths.
+      - name: Check the returned archive
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r' < Cargo.toml | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' | head -n 1)"
+          base="notecraft-$version-freebsd-x86_64"
+          ls dist/freebsd
+          [ "$(ls dist/freebsd)" = "$base.tar.gz" ] || { echo "::error::expected only $base.tar.gz in dist/freebsd"; exit 1; }
+          tar -tzf "dist/freebsd/$base.tar.gz" > contents.txt
+          if grep -Ev "^$base(/|$)" contents.txt || grep -E '(^|/)\.\.(/|$)' contents.txt; then
+            echo "::error::the archive has entries outside $base/"; exit 1
+          fi
+          for path in bin/notecraft share/applications/com.alientechsoftware.notecraft.desktop \
+            share/metainfo/com.alientechsoftware.notecraft.metainfo.xml \
+            share/notecraft/voice/whisper-cli share/notecraft/voice/ggml-base-q5_1.bin \
+            share/notecraft/demo/welcome-to-notecraft/html/00-start/welcome/index.html \
+            share/notecraft/demo/welcome-to-notecraft/cmgfm/00-start/welcome/index.md; do
+            grep -Fx "$base/$path" contents.txt >/dev/null || { echo "::error::$path is missing from the archive"; exit 1; }
+          done
+          mkdir -p check && tar -xzf "dist/freebsd/$base.tar.gz" -C check "$base/bin/notecraft"
+          file "check/$base/bin/notecraft" | grep -q 'ELF 64-bit' ||
+            { echo "::error::bin/notecraft is not an ELF binary: $(file -b "check/$base/bin/notecraft")"; exit 1; }
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/freebsd/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notecraft-freebsd-x86_64
+          compression-level: 0
+          path: dist/freebsd/*.tar.gz
+          if-no-files-found: error

@@ -1,0 +1,58 @@
+*~
+/target
+/target-*/
+**/target/
+/dist
+/.claude/
+.DS_Store
+.env
+__pycache__/
+*.py[cod]
+out/
+/out/
+/my-notebooks/
+# Also ignore notebook folders under a Windows extended-path prefix passed through WSL.
+*my-notebooks/
+/my-notes/
+
+# Stray directories created from malformed Windows path strings during local
+# development. Keep the exact names out of Git until their source is fixed.
+/Zdevp-NoteCraftwork/
+/Cdevp-NoteCraft.reposo-NoteCraft_2my-notebooks/
+
+# Pictures a failing visual test writes next to the one it compared.
+/crates/*/tests/**/*.diff.png
+/crates/*/tests/**/*.new.png
+
+# Development: local settings, logs, and telemetry data
+/local/
+
+# Working notes of the private repository: they do not belong in the open one.
+JOURNAL.md
+MEMORY.md
+/.agents/
+/plan/
+
+# Release artifacts and debugger output. They are built, never committed (docs/releasing.md).
+*.msi
+*.wixpdb
+*.exe
+*.dmp
+
+# Preserve existing ignored build output from the removed bridge.
+/tools/officeimo/OfficeIMO.NoteCraft.Bridge/bin/
+/tools/officeimo/OfficeIMO.NoteCraft.Bridge/obj/
+
+# website/demo is the compiled WASM build of notecraft-web. It is built fresh
+# by the deploy workflow (.github/workflows/deploy-website.yml), never
+# committed — a local copy here is for manual inspection only.
+/website/demo/
+
+# The vendored winit is its own workspace for its tests (vendor/winit/NOTECRAFT.md).
+/vendor/winit/Cargo.lock
+
+# OCR lab (tools/ocr-lab): its logs and reports are per-machine.
+/tools/ocr-lab/local/
+# OCR fixtures: runs and labels made by the OCR lab are per-machine, not test data.
+crates/ocr/tests/fixtures/**/*.ocr-run.json
+crates/ocr/tests/fixtures/**/*.label.json

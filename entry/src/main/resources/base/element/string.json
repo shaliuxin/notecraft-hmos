@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_description",
+      "value": "NoteCraft 笔记应用"
+    },
+    {
+      "name": "module_desc",
+      "value": "note-taking app"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "NoteCraft main ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "NoteCraft"
+    }
+  ]
+}

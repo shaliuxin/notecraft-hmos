@@ -1,0 +1,30 @@
+[package]
+name = "notecraft-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "NoteCraft store: notebooks as plain folders. Reading and writing the tree, pages, attachments, settings and search"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = "0.10"
+notecraft-model = { workspace = true }
+notecraft-formats = { workspace = true }
+notecraft-search = { workspace = true }
+# Only to tell an ink file from an ordinary picture by its namespace.
+notecraft-ink = { workspace = true }
+log = { workspace = true }
+# Clears what a password-protected section held from memory once it is done with (issue #523).
+zeroize = "1"
+
+# Password-protected sections (issue #523): Argon2id turns the password into a key and
+# XChaCha20-Poly1305 seals the section. Pure Rust. The web build keeps sections in the browser and
+# has no protection, so these are left out there.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "getrandom"] }

@@ -1,0 +1,491 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The merge queue runs CI on the merged result; without this its required check never reports.
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests share a group per branch, so a new push cancels the older run. Every other run (a push
+  # to main, a merge-queue run) gets a group of its own: GitHub keeps only one pending run per group, so a
+  # shared group would let a newer push displace one still waiting for a runner.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Only cancel runs for pull requests. A push to main (or a merge-queue run) must run to the end:
+  # the nightly gate reads the last CI result for main's head, and a run cancelled by a newer push
+  # reads as failure and blocks the release, even though no test failed (2026-11-28: the #598
+  # merge's macOS job waited 10.5h for a runner, then was cancelled by the #601 merge).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_DEV_DEBUG: "1"
+  CARGO_PROFILE_TEST_DEBUG: "1"
+  RUST_BACKTRACE: "1"
+  NC_LLVM_COV_VERSION: "0.9.1"
+
+jobs:
+  # Decides whether the Rust jobs need to run at all. A pull request that only touches prose
+  # (Markdown at the top level, `docs/` apart from the files tests read, `SKILLS/`, `work/`)
+  # cannot change a build or a test result, so it skips the build, test, clippy and coverage
+  # jobs; fmt and the static checks (links, text style, PII) still run on it. Pushes to main
+  # and manual runs always run everything.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != "pull_request" ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Both sides of a rename count: moving code into docs/ is a code change.
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          code=false
+          # The files API stops at 3000 entries; a list that long or an empty one is not trusted.
+          if [[ "$count" -eq 0 || "$count" -ge 3000 ]]; then code=true; fi
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              # Read by tests: the demo notebooks, the generated command list, the coverage baseline.
+              docs/demo/* | docs/commands.md | docs/coverage.json) code=true ;;
+              docs/* | SKILLS/* | work/*) ;;
+              */*) code=true ;;
+              *.md) ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          echo "$count changed paths; Rust jobs needed: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  fmt:
+    name: fmt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup install
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Linux build dependencies
+        run: bash .github/scripts/linux-deps.sh build
+      - name: Install Rust
+        run: rustup install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # Each platform builds the workspace once, with coverage instrumentation and the voice feature,
+  # and runs every test (doc tests and xtask included) in that build. The same run writes the
+  # coverage report, so no platform builds and tests the workspace a second time for coverage.
+  # Linux and Windows had a separate coverage job that repeated the whole build and test run
+  # (about 10 and 14 runner minutes); macOS already worked this way.
+  platform-build-test:
+    name: build/test (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux stays at two compile jobs: more ran the runner out of disk and memory
+          # (see the infrastructure retry below). The macOS (3 cores) and Windows (4 cores)
+          # runners have no such trouble, and two jobs left a core idle for every build.
+          - platform: linux
+            runner: ubuntu-24.04
+            build-jobs: "2"
+            binary: cargo-llvm-cov
+            archive: cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+            sha256: b3f68e625481fed9b16444174f3fa5ebcdbde4a1878803a35eabe2dcefcdc41a
+          - platform: windows
+            runner: windows-2025
+            build-jobs: "4"
+            binary: cargo-llvm-cov.exe
+            archive: cargo-llvm-cov-x86_64-pc-windows-msvc.tar.gz
+            sha256: 15eefd5b90fcdd4006b727c6e710d70a61aff509fcd7bb37f9c2a35c4f024948
+          - platform: macos
+            runner: macos-26
+            retry-runner: macos-15
+            build-jobs: "3"
+            timeout-minutes: 150
+            binary: cargo-llvm-cov
+            archive: cargo-llvm-cov-universal-apple-darwin.tar.gz
+            sha256: cc00420e3a5500e4d603399fde223d76d84c1446102d1b60a9fbbbce1c1c2b52
+    # Try the other Apple Silicon image when the job is rerun.
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry-runner || matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout-minutes || 90 }}
+    env:
+      CARGO_BUILD_JOBS: ${{ matrix.build-jobs }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore main-branch build/test timing history
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: target/devx/timings.jsonl
+          key: devx-timing-v1-${{ matrix.platform }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            devx-timing-v1-${{ matrix.platform }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: bash .github/scripts/linux-deps.sh voice
+      - name: Install Rust and LLVM tools
+        run: |
+          rustup install
+          rustup component add llvm-tools
+      # The plain build (xtask and the default-feature check) and the registry. The instrumented
+      # build has its own cache below, so the nested target folder is not archived twice.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+          cache-targets: false
+          cache-directories: target/debug
+      - name: Show disk space
+        if: matrix.platform == 'linux'
+        run: |
+          echo "CPUs: $(nproc)"
+          free -h
+          df -h /
+      # The tests build with the voice feature, so the default features are checked on their own.
+      # On Linux the clippy job checks them, every target included.
+      - name: Check default-feature workspace
+        if: matrix.platform != 'linux'
+        run: cargo xtask devx-time check -- cargo check --workspace --locked --timings
+      - name: Restore instrumented Rust build
+        id: coverage-cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          # Match the environment hash of the former standalone coverage job, so its caches serve.
+          CARGO_BUILD_JOBS: "2"
+        with:
+          shared-key: coverage-v2-coverage
+          workspaces: . -> target/llvm-cov-target
+          save-if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+          cache-on-failure: true
+      - name: Install pinned coverage tool
+        env: &coverage_tool
+          COV_ARCHIVE: ${{ matrix.archive }}
+          COV_BINARY: ${{ matrix.binary }}
+          COV_SHA256: ${{ matrix.sha256 }}
+        run: bash .github/scripts/install-coverage-tool.sh
+      # CARGO_BUILD_TARGET_DIR rather than CARGO_TARGET_DIR: the timing wrapper keeps its history
+      # in target/devx unless CARGO_TARGET_DIR moves it, and the history cache reads it there.
+      - name: Build workspace and voice tests with coverage
+        env: &instrumented
+          CARGO_BUILD_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+          CARGO_LLVM_COV_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+          CARGO_LLVM_COV_BUILD_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: |
+          set -euo pipefail
+          coverage_env=$(cargo llvm-cov show-env --sh)
+          eval "$coverage_env"
+          cargo llvm-cov clean --workspace
+          # Plain cargo test keeps stable Rust's doc tests alongside unit and integration tests.
+          cargo xtask devx-time build -- cargo test --workspace --locked --features notecraft/voice --no-run --timings
+      # A single feature selection covers workspace, UI and dictation tests. Linux retries once
+      # after an infrastructure failure (out of disk or memory), never after a test failure.
+      - name: Run workspace and voice tests with coverage
+        env: *instrumented
+        run: |
+          set -euo pipefail
+          coverage_env=$(cargo llvm-cov show-env --sh)
+          eval "$coverage_env"
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            cargo xtask devx-time tests -- cargo test --workspace --locked --features notecraft/voice
+            exit 0
+          fi
+          cargo xtask devx-time tests -- bash -c '
+            set -o pipefail
+            set +e
+            cargo test --workspace --locked --features notecraft/voice 2>&1 | tee cargo-test.log
+            status=${PIPESTATUS[0]}
+            set -e
+            if [[ "$status" -eq 0 ]]; then exit 0; fi
+            if grep -Eq "No space left on device|IO failure on output stream|Bus error|signal 7" cargo-test.log; then
+              echo "Retrying after an infrastructure/resource failure"
+              cargo test --workspace --locked --features notecraft/voice
+              exit $?
+            fi
+            exit "$status"
+          '
+      - name: Generate coverage report
+        id: coverage-report
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          report="$PWD/target/coverage-summary.json"
+          # The standalone report command filters file names, not Cargo packages. Windows names
+          # use backslashes.
+          CARGO_LLVM_COV_TARGET_DIR=target/llvm-cov-target CARGO_LLVM_COV_BUILD_DIR=target/llvm-cov-target \
+            cargo llvm-cov report --ignore-filename-regex '(^|[/\\])xtask[/\\]' --json --summary-only --output-path "$report"
+          cargo xtask coverage --report-existing
+      - name: Upload coverage report
+        if: steps.coverage-report.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-${{ matrix.platform }}
+          path: target/coverage-summary.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Record coverage cache result
+        if: always()
+        env:
+          EXACT_CACHE_HIT: ${{ steps.coverage-cache.outputs.cache-hit }}
+        run: |
+          printf 'Exact Rust coverage cache hit (%s): %s\n' "$RUNNER_ARCH" "${EXACT_CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Cargo compilation timings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cargo-timings-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: |
+            target/cargo-timings/cargo-timing-*.html
+            target/llvm-cov-target/cargo-timings/cargo-timing-*.html
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Save main-branch build/test timing history
+        if: github.ref == 'refs/heads/main' && success()
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: target/devx/timings.jsonl
+          key: devx-timing-v1-${{ matrix.platform }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}
+
+      # On macOS, run the voice checks here to use the same Apple Silicon runner and Rust setup.
+      - name: Check macOS microphone metadata
+        if: matrix.platform == 'macos'
+        run: plutil -lint packaging/OSX/Info.plist.in packaging/OSX/entitlements.plist
+      - name: Lint voice feature
+        if: matrix.platform == 'macos'
+        run: &voice_clippy cargo clippy -p craft-voice-core -p craft-voice-runtime -p notecraft-ui-egui -p notecraft --all-targets --locked --features craft-voice-runtime/microphone,notecraft/voice -- -D warnings
+
+  voice:
+    # Linux and Windows lint dictation in parallel with their workspace tests.
+    name: voice (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: bash .github/scripts/linux-deps.sh voice
+      - name: Install Rust
+        run: rustup install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: voice
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Lint voice feature
+        run: *voice_clippy
+
+  static:
+    name: static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup install
+      # The Linux build/test job already compiles xtask with the same dev profile.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: platform-build-test
+          save-if: false
+      - name: Branch check
+        run: cargo xtask check-branch
+      - name: PII scanner
+        run: bash SKILLS/nc-devx/scripts/check-pii.sh origin/main
+      - name: Layers
+        run: cargo xtask layers
+      - name: Assets
+        run: cargo xtask assets
+      - name: Docs
+        run: cargo xtask docs
+      - name: Text
+        run: cargo xtask text
+      - name: Demo check
+        run: cargo xtask demo-check
+      - name: Welcome notebook language count in release checks
+        run: cargo xtask language-count
+      - name: Test nightly version selection
+        run: bash .github/scripts/test-nightly-version.sh
+
+  # Advisory during rollout: not part of the required CI check. Each platform's build/test job
+  # uploads its report; a code change needs all three at or above 80% total line coverage.
+  coverage-floor:
+    name: Coverage floor
+    needs: [changes, platform-build-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require a classified change
+        env:
+          CLASSIFICATION: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          case "$CLASSIFICATION:$CODE" in
+            success:true) echo "Code changed: checking the coverage reports." ;;
+            success:false) echo "Only prose changed. Coverage is unchanged." ;;
+            *) echo "::error title=Coverage floor unavailable::See the classification job."; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+      - name: Retrieve the coverage reports
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage
+      - name: Check the 80% line coverage floor on every platform
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          status=0
+          mkdir -p target
+          for platform in linux windows macos; do
+            echo "== $platform"
+            if ! cp "coverage/coverage-$platform/coverage-summary.json" target/coverage-summary.json; then
+              echo "::error title=Coverage unavailable on $platform::The build/test ($platform) job uploaded no report."
+              status=1
+              continue
+            fi
+            cargo xtask coverage --check-floor || status=1
+          done
+          exit "$status"
+
+  # The Android app (android/): clippy for the arm64 target, which also builds every crate the
+  # APK links, so a change that breaks the Android build fails here. The APK itself is built by
+  # the Packaging workflow.
+  android:
+    name: android (clippy, arm64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore pinned cargo-ndk
+        id: cargo-ndk
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-ubuntu24-${{ runner.arch }}-${{ hashFiles('android/ci-setup.sh', 'rust-toolchain.toml') }}
+      - name: Install the Android SDK packages, the Rust target and cargo-ndk
+        run: bash android/ci-setup.sh
+      - name: Save pinned cargo-ndk from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-ndk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: ${{ steps.cargo-ndk.outputs.cache-primary-key }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo ndk --target arm64-v8a --platform 26 clippy --locked -p notecraft-android -- -D warnings
+
+  ci-status:
+    name: CI
+    runs-on: ubuntu-latest
+    # The coverage floor is advisory and stays out of the required check.
+    needs: [changes, fmt, clippy, platform-build-test, android, voice, static]
+    if: always()
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check CI result
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          FMT: ${{ needs.fmt.result }}
+          CLIPPY: ${{ needs.clippy.result }}
+          BUILD_TEST: ${{ needs.platform-build-test.result }}
+          ANDROID: ${{ needs.android.result }}
+          VOICE: ${{ needs.voice.result }}
+          STATIC: ${{ needs.static.result }}
+        run: |
+          # The change filter must have succeeded: if it failed, the jobs it gates were skipped,
+          # and a skip must never pass as a green run.
+          if [[ "$CHANGES" != "success" ]]; then
+            echo "The change filter did not succeed ($CHANGES)"
+            exit 1
+          fi
+          if [[ "$CODE" != "true" && "$CODE" != "false" ]]; then
+            echo "Unexpected change filter output: '$CODE'"
+            exit 1
+          fi
+          for result in "$FMT" "$STATIC"; do
+            if [[ "$result" != "success" ]]; then echo "Quality checks failed"; exit 1; fi
+          done
+          for result in "$CLIPPY" "$BUILD_TEST" "$ANDROID" "$VOICE"; do
+            if [[ "$result" != "success" && ! ( "$CODE" == "false" && "$result" == "skipped" ) ]]; then
+              echo "Quality checks failed"
+              exit 1
+            fi
+          done
+          if [[ "$CODE" != "true" ]]; then echo "Only prose changed: build, test, clippy, voice and coverage were skipped"; fi
+          echo "Quality checks passed"
+      # Keep this in the required job so every attempt checks the current label,
+      # even if a job rerun reuses the original event or successful dependencies.
+      - name: Check current merge-hold label
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          hold=$(gh api "repos/$REPO/pulls/$PR" --jq '[.labels[].name | ascii_downcase] | index("do-not-merge") != null')
+          case "$hold" in
+            false) ;;
+            true) echo "::error::This PR carries the do-not-merge label"; exit 1 ;;
+            *) echo "::error::Could not determine whether the PR is on hold"; exit 1 ;;
+          esac

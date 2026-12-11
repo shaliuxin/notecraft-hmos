@@ -1,0 +1,27 @@
+#!/bin/sh
+# Runs before every commit. Quality level L1, the fast half only: the branch check and
+# formatting of the staged files. It checks only what is staged, so another session's
+# unfinished work cannot block your commit. The file checks (PII, i18n-audit, layers,
+# assets, docs, text) run in CI, not here. The message shape is the commit-msg hook.
+#
+# Skip once:        git commit --no-verify
+# Turn off for good: git config --unset core.hooksPath
+set -e
+
+echo "pre-commit (quality level L1): branch, fmt-staged"
+
+# Not on main, and nothing from local/, target/ or my-notebooks/ staged. Being behind
+# origin/main is a warning here; the push stops on it.
+if ! cargo xtask check-branch; then
+    echo
+    echo "pre-commit: the branch check failed. See SKILLS/nc-devx/SKILL.md, quality levels."
+    exit 1
+fi
+
+if ! cargo xtask fmt-staged; then
+    echo
+    echo "pre-commit: formatting failed on the staged files. Run 'cargo fmt' and re-stage,"
+    echo "            or commit with --no-verify if the failure is in work that is not yours."
+    exit 1
+fi
+echo "pre-commit: ok (the full gate runs in CI)"

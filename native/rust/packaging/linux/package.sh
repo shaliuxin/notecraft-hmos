@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Build NoteCraft Linux release packages from one staged FHS tree.
+#
+# Usage:
+#   packaging/linux/package.sh [--skip-build] [--formats "tar appimage deb rpm arch flatpak"]
+#
+# The default format is tar. All formats need CMake 3.20+ and a C/C++ toolchain.
+# AppImage needs appimagetool. Deb, rpm, and arch need nfpm.
+# Flatpak needs flatpak (and optionally flatpak-builder). Missing optional tools are reported
+# as errors only when their format is requested.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+VERSION="$(tr -d '\r' < "$ROOT/Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' | head -n 1)"
+[[ -n "$VERSION" ]] || { echo "could not read workspace package version from Cargo.toml" >&2; exit 1; }
+ARCH="$(uname -m)"
+case "$ARCH" in
+    x86_64) NFPM_ARCH=amd64 ;;
+    aarch64|arm64) ARCH=aarch64; NFPM_ARCH=arm64 ;;
+    *) echo "unsupported Linux architecture: $ARCH" >&2; exit 2 ;;
+esac
+
+SKIP_BUILD=0
+FORMATS="tar"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --skip-build) SKIP_BUILD=1; shift ;;
+        --formats) FORMATS="${2:?--formats needs a value}"; shift 2 ;;
+        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+FORMATS="$(printf '%s' "$FORMATS" | tr ',' ' ')"
+for format in $FORMATS; do
+    case "$format" in tar|appimage|deb|rpm|arch|flatpak) ;; *) echo "unknown format: $format" >&2; exit 2 ;; esac
+done
+
+DIST="${DIST:-$ROOT/dist/linux}"
+WORK="${CARGO_TARGET_DIR:-$ROOT/target}/linux-package"
+STAGE="$WORK/root"
+BASENAME="notecraft-$VERSION-linux-$ARCH"
+
+has_format() { case " $FORMATS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+need_command() { command -v "$1" >/dev/null 2>&1 || { echo "required tool not found: $1" >&2; exit 1; }; }
+
+echo "==> NoteCraft $VERSION for Linux $ARCH ($FORMATS)"
+mkdir -p "$DIST"
+rm -rf "$WORK"
+
+if [ "$SKIP_BUILD" = 0 ]; then
+    (cd "$ROOT" && cargo build --release --locked -p notecraft)
+fi
+
+BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/notecraft"
+[ -x "$BIN" ] || { echo "release binary not found: $BIN" >&2; exit 1; }
+install -Dm755 "$BIN" "$STAGE/usr/bin/notecraft"
+VOICE_STAGE="$STAGE/usr/share/notecraft/voice"
+cmake "-DBIN_DIR=$VOICE_STAGE" "-DMODEL_DIR=$VOICE_STAGE" \
+    "-DWORK_DIR=${CARGO_TARGET_DIR:-$ROOT/target}/transcription-package" -P "$ROOT/packaging/stage-transcription.cmake"
+install -Dm644 "$ROOT/packaging/linux/com.alientechsoftware.notecraft.desktop" \
+    "$STAGE/usr/share/applications/com.alientechsoftware.notecraft.desktop"
+install -Dm644 "$ROOT/packaging/linux/com.alientechsoftware.notecraft.metainfo.xml" \
+    "$STAGE/usr/share/metainfo/com.alientechsoftware.notecraft.metainfo.xml"
+
+for size in 32 64 128 256 512; do
+    install -Dm644 "$ROOT/assets/brand/notecraft-$size.png" \
+        "$STAGE/usr/share/icons/hicolor/${size}x${size}/apps/com.alientechsoftware.notecraft.png"
+done
+mkdir -p "$STAGE/usr/share/doc/notecraft"
+install -Dm644 "$ROOT/LICENSE-MIT" "$STAGE/usr/share/doc/notecraft/LICENSE-MIT"
+install -Dm644 "$ROOT/LICENSE-APACHE" "$STAGE/usr/share/doc/notecraft/LICENSE-APACHE"
+install -Dm644 "$ROOT/NOTICE" "$STAGE/usr/share/doc/notecraft/NOTICE"
+
+# The app offers both generated formats on first launch of each app version.
+DEMO_SOURCE="$ROOT/docs/demo/DemoNotebook"
+for format in html cmgfm; do
+    [ -d "$DEMO_SOURCE/$format" ] || { echo "required $format demo format is missing" >&2; exit 1; }
+    [ -f "$DEMO_SOURCE/$format/_node.toml" ] || { echo "required $format demo notebook is missing" >&2; exit 1; }
+    count=$(find "$DEMO_SOURCE/$format" -mindepth 1 -maxdepth 1 -type d -regex '.*/\(1[0-9]\|2[0-9]\)-.*' | wc -l)
+    [ "$count" -eq 15 ] || { echo "$format demo has $count language folders, expected 15" >&2; exit 1; }
+done
+DEMO_DEST="$STAGE/usr/share/notecraft/demo/welcome-to-notecraft"
+mkdir -p "$DEMO_DEST"
+cp -R "$DEMO_SOURCE/." "$DEMO_DEST/"
+[ -f "$DEMO_DEST/html/_node.toml" ] && [ -f "$DEMO_DEST/html/00-start/welcome/index.html" ] && \
+    [ -f "$DEMO_DEST/cmgfm/_node.toml" ] && [ -f "$DEMO_DEST/cmgfm/00-start/welcome/index.md" ] || {
+    echo "paired demo payload was not staged" >&2; exit 1;
+}
+
+# The Flatpak bundle repackages the tarball. A run that asks for flatpak without tar reuses a tarball an earlier run
+# wrote (and leaves it), or writes one only for the bundle and removes it afterwards.
+TAR_FOR_FLATPAK=0
+if has_format flatpak && ! has_format tar && [ ! -f "$DIST/$BASENAME.tar.gz" ]; then
+    TAR_FOR_FLATPAK=1
+fi
+
+if has_format tar || [ "$TAR_FOR_FLATPAK" = 1 ]; then
+    mkdir -p "$DIST/tar"
+    rm -rf "$DIST/tar/$BASENAME"
+    cp -R "$STAGE/usr" "$DIST/tar/$BASENAME"
+    tar -C "$DIST/tar" -czf "$DIST/$BASENAME.tar.gz" "$BASENAME"
+    echo "wrote $DIST/$BASENAME.tar.gz"
+fi
+
+if has_format deb || has_format rpm || has_format arch; then
+    need_command nfpm
+    NFPM_SED_ARGS=(
+        -e "s|\${STAGE}|$STAGE|g"
+        -e "s|\${VERSION}|$VERSION|g"
+        -e "s|\${NFPM_ARCH}|$NFPM_ARCH|g"
+    )
+    NFPM_ARCH="$NFPM_ARCH" VERSION="$VERSION" STAGE="$STAGE" \
+        sed "${NFPM_SED_ARGS[@]}" "$ROOT/packaging/linux/nfpm.yaml" > "$WORK/nfpm.yaml"
+    for format in deb rpm; do
+        if has_format "$format"; then
+            nfpm package -f "$WORK/nfpm.yaml" -p "$format" -t "$DIST/$BASENAME.$format"
+            echo "wrote $DIST/$BASENAME.$format"
+        fi
+    done
+    if has_format arch; then
+        nfpm package -f "$WORK/nfpm.yaml" -p archlinux -t "$DIST/$BASENAME.pkg.tar.zst"
+        echo "wrote $DIST/$BASENAME.pkg.tar.zst"
+    fi
+fi
+
+if has_format flatpak; then
+    TARBALL="$DIST/$BASENAME.tar.gz"
+    DIST="$DIST" "$ROOT/packaging/linux/flatpak-bundle.sh" --no-test "$TARBALL"
+    if [ "$TAR_FOR_FLATPAK" = 1 ]; then
+        rm -f "$TARBALL"
+    fi
+fi
+
+if has_format appimage; then
+    need_command appimagetool
+    APPDIR="$WORK/NoteCraft.AppDir"
+    cp -R "$STAGE" "$APPDIR"
+    install -Dm755 "$ROOT/packaging/linux/AppRun" "$APPDIR/AppRun"
+    # AppImage managers (AppImageUpdate, AppManager) find newer releases from the update information
+    # embedded in the image and the .zsync file published beside it (issue #743). The release
+    # assets are named notecraft-<version>-linux-<arch>.AppImage, so the pattern matches any version.
+    # Set APPIMAGE_UPDATE_REPO to "" to build an image without update information.
+    UPDATE_REPO="${APPIMAGE_UPDATE_REPO-${GITHUB_REPOSITORY:-AlienTechSoftware/notecraft}}"
+    HOMEPAGE="https://github.com/${UPDATE_REPO:-AlienTechSoftware/notecraft}"
+    {
+        sed 's/^Exec=.*/Exec=AppRun %U/; s/^TryExec=.*/TryExec=AppRun/' \
+            "$ROOT/packaging/linux/com.alientechsoftware.notecraft.desktop"
+        echo "X-AppImage-Name=NoteCraft"
+        echo "X-AppImage-Version=$VERSION"
+        echo "X-AppImage-Arch=$ARCH"
+        echo "X-AppImage-Homepage=$HOMEPAGE"
+        if [ -n "$UPDATE_REPO" ]; then
+            echo "X-AppImage-UpdateURL=$HOMEPAGE"
+        fi
+    } > "$APPDIR/com.alientechsoftware.notecraft.desktop"
+    install -Dm644 "$ROOT/assets/brand/notecraft-256.png" "$APPDIR/com.alientechsoftware.notecraft.png"
+    UPDATE_ARGS=()
+    if [ -n "$UPDATE_REPO" ]; then
+        UPDATE_ARGS=(--updateinformation "gh-releases-zsync|${UPDATE_REPO%%/*}|${UPDATE_REPO#*/}|latest|notecraft-*-linux-$ARCH.AppImage.zsync")
+    fi
+    rm -f "$DIST/$BASENAME.AppImage" "$DIST/$BASENAME.AppImage.zsync"
+    APPDIR="$(cd "$APPDIR" && pwd)"
+    (cd "$DIST" && appimagetool "${UPDATE_ARGS[@]}" "$APPDIR" "$BASENAME.AppImage")
+    echo "wrote $DIST/$BASENAME.AppImage"
+    if [ -n "$UPDATE_REPO" ]; then
+        # appimagetool writes the .zsync itself when it can; otherwise zsyncmake does.
+        if [ ! -f "$DIST/$BASENAME.AppImage.zsync" ]; then
+            need_command zsyncmake
+            (cd "$DIST" && zsyncmake -u "$BASENAME.AppImage" -o "$BASENAME.AppImage.zsync" "$BASENAME.AppImage")
+        fi
+        echo "wrote $DIST/$BASENAME.AppImage.zsync"
+    fi
+fi
+
+"$STAGE/usr/bin/notecraft" --version
+echo "==> done: $DIST"

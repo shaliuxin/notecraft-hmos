@@ -1,0 +1,15 @@
+[package]
+name = "sys-locale"
+version = "0.3.2"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Minimal sys-locale shim for the NoteCraft HarmonyOS port: system locale arrives via CRAFT_SYSTEM_LOCALE env."
+
+[lib]
+name = "sys_locale"
+
+# craft-i18n 以 feature "js" 请求 sys-locale（其 wasm32 目标依赖；cargo 的 feature
+# 解析跨 target 统一，OHOS 构建也会带上这条边）。shim 无 JS 语义，空声明即可。
+[features]
+js = []

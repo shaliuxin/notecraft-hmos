@@ -1,0 +1,119 @@
+[package]
+name = "notecraft-ui-egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "NoteCraft egui front end. Swappable: nothing below it depends on egui"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+voice = ["dep:craft-voice-core", "dep:craft-voice-runtime", "craft-voice-runtime/microphone"]
+
+[dependencies]
+# Clears typed section passwords from memory once they are used (issue #523).
+zeroize = "1"
+craft-voice-core = { workspace = true, optional = true }
+craft-voice-runtime = { workspace = true, optional = true }
+craft-i18n = { workspace = true }
+epaint = { workspace = true }
+notecraft-input-language = { path = "../input-language" }
+notecraft-model = { workspace = true }
+notecraft-ink = { workspace = true }
+notecraft-text = { workspace = true }
+notecraft-proofing = { workspace = true }
+sys-locale = "0.3"
+notecraft-math = { workspace = true }
+notecraft-formats = { workspace = true }
+notecraft-store = { workspace = true }
+notecraft-engine = { workspace = true }
+notecraft-import = { workspace = true }
+egui = { workspace = true }
+egui_extras = { workspace = true }
+notecraft-diagram = { workspace = true }
+image = { workspace = true }
+jxl-oxide = { workspace = true }
+hayro = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+zip = { workspace = true }
+# File > Print writes its PDF's pictures compressed (issue #168). Already in the build through zip.
+flate2 = "1"
+# File > Check for updates: release versions and the SHA-256 of a download (see `update.rs`).
+semver = "1"
+sha2 = "0.10"
+unicode-segmentation = "1"
+# SystemTime::now()/Instant::now() panic on wasm32-unknown-unknown; see the workspace Cargo.toml.
+web-time = { workspace = true }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]
+craft-voice-runtime = { workspace = true }
+tempfile = "3"
+# Here, not with fontdb, because picturesource, translate and videoplay use it on every system but
+# the web and Android, FreeBSD included. On Linux, Windows and macOS, File > About > "Check for
+# updates" also uses it: it asks GitHub for the newest release, downloads the file for this
+# computer and checks it against the release's SHA-256 before running it. Elsewhere, FreeBSD
+# included, that button opens the releases page instead. Nothing is sent until a button is pressed.
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+eframe = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4.1"
+
+# The system file dialogs and the system clipboard. Android has neither through these crates:
+# its clipboard is a Java service and its folders are browsed in the window (see
+# `clipboard.android.rs`, `filepicker.android.rs` and `java.android.rs`).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { workspace = true }
+arboard = { workspace = true }
+
+# The APK's Java activity (android/java), reached with safe calls only: android-activity sets up
+# this version's JavaVM singleton and the app's class loader before android_main runs, so no
+# raw pointer is ever taken. It must stay the version android-activity uses.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+fontdb = "0.23"
+ttf-parser = "0.25.1"
+
+[dev-dependencies]
+egui_kittest = { workspace = true }
+# Copy Text from Picture's tests write a picture's text as if the page had been read, through
+# the OCR crate's reader boundary, so they need no model files.
+notecraft-ocr = { workspace = true }
+# The icon tests share one offscreen GPU device instead of building one per picture.
+egui-wgpu = "0.37"
+# Live captions' tests script what the recogniser says (issue #300).
+craft-voice-core = { workspace = true }
+# The Welcome notebook tests install the real bundled edition instead of stubbing the installer.
+notecraft-setup = { path = "../../apps/notecraft-setup" }
+
+
+
+# The update check and prompt, copied from craft-libs (MIT OR Apache-2.0); see crates/craft-update/README.md.
+# Desktop only: the web build has no installed copy to update, and the TLS stack does not build for wasm32.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+craft-update = { path = "../craft-update" }
+# Ink drawn by the graphics card (`src/inkgpu.rs`); the same egui-wgpu eframe draws the window with.
+egui-wgpu = "0.37"
+
+# File > Print lists the printers and sends its PDF to the chosen one (issue #168) with the suite's
+# shared print crate from craft-libs, as PdfCraft and DesignCraft use it: CUPS on macOS and Linux,
+# and on Windows in this process (EnumPrinters, then Windows.Data.Pdf drawn into the XPS print
+# API), with no viewer, script or other program started. Pinned later than craft-i18n for the
+# Windows fixes: a multi-threaded Direct2D factory, since Windows.Data.Pdf draws on threads of its
+# own (#605), and sheets drawn at the job's resolution rather than about 96 dpi (#761). The
+# Windows backend's `pdfium` download is off; its crate still compiles reqwest and sigstore as
+# build dependencies, which download nothing.
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+craft-print = { git = "https://github.com/storytold/craft-libs", rev = "60ede99985ef1e5df87a2aca66ed538eb23dec99" }
