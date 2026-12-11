@@ -99,6 +99,12 @@ struct Index {
   private imeInComposition: boolean = false;
   private imeBound: boolean = false;
   private imeWanted: boolean = false;
+  // 硬件键盘修饰键状态：IME 锚点持焦期间 onKeyEvent 会截获硬件事件；修饰键自身
+  // 不产生文本，需要自行跟踪。键码取自 SDK 官方头文件
+  // multimodalinput/oh_key_code.h：CTRL=2072/2073、SHIFT=2047/2048、ALT=2045/2046。
+  private keyCtrl: boolean = false;
+  private keyShift: boolean = false;
+  private keyAlt: boolean = false;
   // 系统「打开方式」：EntryAbility 把 want.uri 写进 AppStorage
   @StorageLink('notecraftOpenWant') @Watch('onOpenWantChanged') private openWantUri: string = '';
 
@@ -290,7 +296,12 @@ struct Index {
       return;
     }
     try {
-      controller.on('insertText', (text: string): void => { this.sendIme('commit', text); });
+      controller.on('insertText', (text: string): void => {
+        // 上屏即必然结束组合：在此复位标志。防止英文/直上屏路径未触发 finishTextPreview 时
+        // imeInComposition 卡在 true，导致后续 deleteLeft 被永久抑制（搜索框退格失效根因）。
+        this.imeInComposition = false;
+        this.sendIme('commit', text);
+      });
       controller.on('setPreviewText', (text: string, _range: inputMethod.Range): void => {
         this.imeInComposition = (text.length > 0);
         this.sendIme('preedit', text);
@@ -561,7 +572,28 @@ struct Index {
         .width(1).height(1)
         .opacity(0)
         .hitTestBehavior(HitTestMode.None)
+        .onKeyEvent((event: KeyEvent): boolean => {
+          // 锚点持焦期间（输入法绑定中），硬件键盘事件派发到此处。只拦截
+          // Backspace(2055)/ForwardDel(2071) 并转发给 native（native 已映射为
+          // egui Key::Backspace/Delete）；字符键等其余按键保持系统原路径
+          // （return false），避免双输入或改变既有行为。
+          if (!this.alive) { return false; }
+          let down: boolean = event.type === KeyType.Down;
+          if (event.keyCode === 2072 || event.keyCode === 2073) { this.keyCtrl = down; }
+          else if (event.keyCode === 2047 || event.keyCode === 2048) { this.keyShift = down; }
+          else if (event.keyCode === 2045 || event.keyCode === 2046) { this.keyAlt = down; }
+          if (event.keyCode === 2055 || event.keyCode === 2071) {
+            native.input(JSON.stringify({
+              kind: 'key', code: event.keyCode, action: down ? 0 : 1,
+              ctrl: this.keyCtrl, shift: this.keyShift, alt: this.keyAlt, text: ''
+            }));
+            return true;
+          }
+          return false;
+        })
         .onBlur((): void => {
+          // 焦点离开锚点时复位修饰键，避免 Ctrl/Shift/Alt 状态粘住。
+          this.keyCtrl = false; this.keyShift = false; this.keyAlt = false;
           if (this.imeAttached) {
             this.imeAttached = false;
             this.imeShown = false;

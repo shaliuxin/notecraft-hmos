@@ -230,48 +230,62 @@ pub fn translate(input: &Input, scale: f32, ime: &mut notecraft_ui_egui::softkey
     raw.events
 }
 
-/// XComponent 键码 → egui::Key（与 bridge.cpp 的 Key 字符生成互补；简化映射）。
+/// XComponent 键码 → egui::Key（与 bridge.cpp 的 Key 字符生成互补）。
+/// 键码一律取自 OHOS 官方头文件 multimodalinput/oh_key_code.h（SDK 随附），
+/// 与 uinput/物理键盘/系统 IME 实际派发值一致；早期版本按 2070 起顺号猜表
+/// （2071=Enter、2072=Tab…），与官方表不符，真机按键全被丢弃，已按官方表修正。
 fn xcode_to_egui(code: i32) -> Option<egui::Key> {
     use egui::Key::*;
     match code {
-        // 字母 A-Z（XComponent 键码 2017-2042）
+        // 字母 A-Z（官方 2017-2042）
         2017..=2042 => {
             let idx = (code - 2017) as usize;
             let letters = [A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z];
             letters.get(idx).copied()
         }
-        // 数字 0-9（键码 2000-2009）
+        // 数字 0-9（官方 2000-2009）
         2000..=2009 => {
             let digits = [Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9];
             digits.get((code - 2000) as usize).copied()
         }
-        2050 => Some(Space),
+        // 方向键（官方 DPAD 2012-2015）
+        2012 => Some(ArrowUp),
+        2013 => Some(ArrowDown),
+        2014 => Some(ArrowLeft),
+        2015 => Some(ArrowRight),
+        // 标点（官方 2043-2064）
         2043 => Some(Comma),
         2044 => Some(Period),
-        2056 => Some(Semicolon),
-        2057 => Some(Quote),
-        2058 => Some(OpenBracket),
-        2059 => Some(CloseBracket),
-        2060 => Some(Backslash),
-        2061 => Some(Slash),
-        2062 => Some(Backtick),
-        2063 => Some(Minus),
-        2064 => Some(Equals),
-        // 功能键/控制键（XComponent 键码 2070 起为特殊键，映射 egui 常用键）
+        2056 => Some(Backtick),
+        2057 => Some(Minus),
+        2058 => Some(Equals),
+        2059 => Some(OpenBracket),
+        2060 => Some(CloseBracket),
+        2061 => Some(Backslash),
+        2062 => Some(Semicolon),
+        2063 => Some(Quote),
+        2064 => Some(Slash),
+        // 控制键（官方 2049-2083）
+        2049 => Some(Tab),
+        2050 => Some(Space),
+        2054 => Some(Enter),
+        2055 => Some(Backspace), // KEYCODE_DEL：删光标前字符（与 2071 前向删成对）
+        2068 => Some(PageUp),
+        2069 => Some(PageDown),
         2070 => Some(Escape),
-        2071 => Some(Enter),
-        2072 => Some(Tab),
-        2073 => Some(Backspace),
-        2074 => Some(Insert),
-        2075 => Some(Delete),
-        2076 => Some(Home),
-        2077 => Some(End),
-        2078 => Some(PageUp),
-        2079 => Some(PageDown),
-        2080 => Some(ArrowUp),
-        2081 => Some(ArrowDown),
-        2082 => Some(ArrowLeft),
-        2083 => Some(ArrowRight),
+        2071 => Some(Delete), // KEYCODE_FORWARD_DEL
+        2081 => Some(Home),   // KEYCODE_MOVE_HOME
+        2082 => Some(End),    // KEYCODE_MOVE_END
+        2083 => Some(Insert),
+        // 功能键 F1-F12（官方 2090-2101）
+        2090..=2101 => {
+            let f = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+            f.get((code - 2090) as usize).copied()
+        }
+        // 纯修饰键（ALT 2045/2046、SHIFT 2047/2048、CTRL 2072/2073、CAPS 2074、
+        // META 2076）不产生 egui 按键事件：修饰状态由 bridge 键事件的 modifiers
+        // 字段携带；此处若映射成键，单独按/放修饰键会多发一次按键。
+        2045 | 2046 | 2047 | 2048 | 2072 | 2073 | 2074 | 2076 => None,
         _ => None,
     }
 }
