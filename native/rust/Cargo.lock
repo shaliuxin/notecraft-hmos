@@ -3675,6 +3675,7 @@ dependencies = [
  "log",
  "notecraft-engine",
  "notecraft-model",
+ "notecraft-setup",
  "notecraft-store",
  "notecraft-ui-egui",
  "pollster 0.4.0",

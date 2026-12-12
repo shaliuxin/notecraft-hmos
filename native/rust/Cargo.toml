@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
-# 显式成员列表：只列 OHOS 构建依赖图里的 16 个 crate。
-# apps/*（桌面/web 入口，eframe+winit）、android、tools/ocr-lab、xtask、docs/demo/scripts
+# 显式成员列表：只列 OHOS 构建依赖图里的 crate。apps/notecraft-setup 是纯 Rust 安装库
+# （首用向导 Welcome notebook 安装，见 src/welcome_notebook.rs），作为 path 依赖引入。
+# apps/notecraft（桌面/web 入口，eframe+winit）、android、tools/ocr-lab、xtask、docs/demo/scripts
 # 不是成员（OHOS 不编译它们）。shim/* 是桌面依赖兼容层（path 依赖，非成员）。
 members = [
+    "apps/notecraft-setup",
     "crates/craft-update",
     "crates/diagram",
     "crates/engine",
@@ -179,6 +181,9 @@ notecraft-ui-egui = { path = "crates/ui-egui" }
 notecraft-engine = { path = "crates/engine" }
 notecraft-store = { path = "crates/store" }
 notecraft-model = { path = "crates/model" }
+# 首用向导 Welcome notebook 安装库（纯 Rust，仅依赖 notecraft-store + OHOS 已 patch 的 rfd）。
+# 上游文件零改动，仅作 path 依赖引入；见 src/welcome_notebook.rs。
+notecraft-setup = { path = "apps/notecraft-setup" }
 # egui 0.37 / egui-wgpu 0.37：与上游 crates/ui-egui 同源（workspace 钉 0.37）。
 egui = { workspace = true }
 egui-wgpu = "0.37"

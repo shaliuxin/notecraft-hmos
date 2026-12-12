@@ -113,7 +113,9 @@ void NotifyRust(uint64_t id, const uint8_t* json, size_t n, const uint8_t* data,
     }
 }
 // VSync only fires a frame; egui updates and GPU drawing still run serially on the Rust worker.
-void Vsync(long long, void*) { framePending = false; if (attached) ac_frame(); }
+void Vsync(long long, void*) {
+    framePending = false; if (attached) ac_frame();
+}
 std::string String(napi_env env, napi_value v) {
     size_t len = 0;
     if (!v || napi_get_value_string_utf8(env, v, nullptr, 0, &len) != napi_ok || len > 1024 * 1024) return {};
@@ -393,9 +395,11 @@ napi_module module{1, 0, nullptr, Init, "notecraft", nullptr, {0}};
 }
 
 extern "C" void ac_request_vsync() {
-    if (vsync && attached && !framePending.exchange(true)) {
-        if (OH_NativeVSync_RequestFrame(vsync, Vsync, nullptr) != 0) framePending = false;
-    }
+    if (!vsync) return;
+    if (!attached) return;
+    if (framePending.exchange(true)) return;
+    const int rc = OH_NativeVSync_RequestFrame(vsync, Vsync, nullptr);
+    if (rc != 0) { framePending = false; }
 }
 
 extern "C" __attribute__((constructor)) void RegisterNotecraft() { napi_module_register(&module); }

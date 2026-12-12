@@ -47,6 +47,7 @@
 
 mod input;
 mod render;
+mod welcome_notebook;
 
 use serde::Deserialize;
 use std::{

@@ -181,7 +181,8 @@ fn attach_window(
 ///   install_clipboard_hook 装入的 ArkTS pasteboard 板工厂）；未装则回退
 ///   `clipboard::open()`（OHOS 上经 arboard shim 恒失败）→ 上游 `clipboard::Unavailable`
 ///   （复制/粘贴报告不可用，不崩溃）。
-/// - welcome notebook setup：OHOS 无内嵌 demo payload，闭包恒 `Ok(None)`（无需安装）。
+/// - welcome notebook setup：见 `crate::welcome_notebook`——运行时生成最小合法 payload 并经
+///   上游 `notecraft_setup::install_edition` 安装（修复首用向导默认路径死锁；不捆绑 73MB DemoNotebook）。
 fn construct_app(config: &crate::Config) -> Option<NoteCraftApp> {
     let clipboard: Box<dyn notecraft_ui_egui::clipboard::Board> = match crate::clipboard_factory() {
         Some(factory) => {
@@ -220,7 +221,7 @@ fn construct_app(config: &crate::Config) -> Option<NoteCraftApp> {
         }
     };
     let mut app = NoteCraftApp::new(session)
-        .with_welcome_notebook_setup(|_notebooks_root, _format, _expected_manifest| Ok(None))
+        .with_welcome_notebook_setup(|notebooks_root, format, expected_manifest| crate::welcome_notebook::install(notebooks_root, format, expected_manifest))
         .with_clipboard(clipboard);
     // 启动告警（剪贴板不可用等）：headless 无 alert 弹窗通道，先记日志；任务 #4 接 ArkTS toast。
     let _ = &mut app;
