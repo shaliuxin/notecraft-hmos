@@ -4,6 +4,9 @@ resolver = "3"
 # （首用向导 Welcome notebook 安装，见 src/welcome_notebook.rs），作为 path 依赖引入。
 # apps/notecraft（桌面/web 入口，eframe+winit）、android、tools/ocr-lab、xtask、docs/demo/scripts
 # 不是成员（OHOS 不编译它们）。shim/* 是桌面依赖兼容层（path 依赖，非成员）。
+# v0.0.34 升级：crates/store 新增依赖 notecraft-search、crates/import 新增依赖
+# notecraft-onenote（都在 OHOS 构建图里），故 search/onenote 必须入列；
+# notecraft-mcp 仅被 apps/notecraft-cli（非成员）引用，不入列。
 members = [
     "apps/notecraft-setup",
     "crates/craft-update",
@@ -16,19 +19,21 @@ members = [
     "crates/math",
     "crates/model",
     "crates/ocr",
+    "crates/onenote",
     "crates/proofing",
+    "crates/search",
     "crates/store",
     "crates/text",
     "crates/ui-egui",
     "crates/voice-core",
     "crates/voice-runtime",
 ]
-default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "crates/formats", "crates/import", "crates/ink", "crates/input-language", "crates/math", "crates/model", "crates/ocr", "crates/proofing", "crates/store", "crates/text", "crates/ui-egui", "crates/voice-core", "crates/voice-runtime"]
+default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "crates/formats", "crates/import", "crates/ink", "crates/input-language", "crates/math", "crates/model", "crates/ocr", "crates/onenote", "crates/proofing", "crates/search", "crates/store", "crates/text", "crates/ui-egui", "crates/voice-core", "crates/voice-runtime"]
 # Patched dependencies, not ours: kept out so their own tests run from their folders (NOTECRAFT.md in each).
-exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe"]
+exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint"]
 
 [workspace.package]
-version = "0.0.32"
+version = "0.0.34"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -64,7 +69,7 @@ epaint = { version = "0.37", features = ["color_fonts"] }
 egui_extras = { version = "0.37", default-features = false, features = ["image", "file", "svg_text"] }
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
 serde_json = "1"
-zip = "4"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Joplin exports (.jex) are uncompressed POSIX tar archives. Pure Rust, reading only.
 tar = "0.4"
 # Equations: a pure Rust, KaTeX compatible TeX maths typesetter. Pinned exactly, because it is
@@ -122,11 +127,15 @@ winit = { path = "vendor/winit" }
 accesskit_winit = { path = "vendor/accesskit_winit" }
 # eframe 0.37.0 refuses accesskit with NativeActivity for the same reason; the patch drops that check.
 eframe = { path = "vendor/eframe" }
+# epaint 0.37.0 lays the words of a right-to-left label out left to right when the space between
+# them comes from another face (#857). See its NOTECRAFT.md.
+epaint = { path = "vendor/epaint" }
 # ===== 鸿蒙补丁 / 兼容层 =====
 # wgpu-hal 30.0.1：OHOS GLES 两处补丁（gles/egl.rs 跳过 surfaceless EGL 平台——XComponent
 # surface 是真实窗口，surfaceless 只能建 pbuffer，swap 全部「成功」但屏幕全黑；
 # gles/device.rs 的 uniform block unwrap 改 if-let——OHOS GLES 链接器可能优化掉 uniform block）。
 # 副本源自 registry 源 + 上述 2 补丁，与 anicraft 鸿蒙移植用的同一份（已真机验证）。
+# v0.0.34 升级核验：上游 Cargo.lock 仍钉 wgpu/wgpu-hal 30.0.1，此补丁副本继续有效，无需重做。
 wgpu-hal = { path = "../../third_party/wgpu-hal-30.0.1" }
 # rfd / arboard / sys-locale：OHOS 无这三个桌面 crate 的后端，patch 到 shim/*（语义=无此能力，
 # 文件对话框/剪贴板在任务 #4 改道 ArkTS 宿主缝）。shim 版本匹配需求并空声明同名 feature。
@@ -155,6 +164,7 @@ lto = "thin"
 codegen-units = 16
 debug = 0
 
+
 # ===== 鸿蒙原生库 crate（NAPI 入口，staticlib）=====
 # 上游根 Cargo.toml 原本只是 workspace 清单（无 [package]）。这里改写为二合一：
 # workspace 部分原样保留（上游 crates 全部经它继承），根 package 是 OHOS 适配层，
@@ -164,7 +174,7 @@ debug = 0
 # 不约束本适配层（它需要 unsafe extern "C" 与 from_raw_parts）。
 [package]
 name = "notecraft-hmos"
-version = "0.0.32"
+version = "0.0.34"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

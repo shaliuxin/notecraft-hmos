@@ -274,6 +274,8 @@
 @id	ui.copied	Kopiert
 @id	ui.copies_the_file_and_inserts_one_picture_for_each_printed_page	Kopiert die Datei und fügt für jede gedruckte Seite ein Bild ein.
 @id	ui.copy	Kopieren
+@id	ui.copy_the_code	Code kopieren
+@id	ui.change_the_code_language	Sprache des Codes ändern
 @id	ui.copy_full_path	Vollständigen Pfad kopieren
 @id	ui.copy_link_to_page	Link zur Seite kopieren
 @id	ui.copy_the_selection	Die Auswahl kopieren
@@ -516,7 +518,7 @@
 @id	ui.expand	Erweitern
 @id	ui.expand_all	Alle erweitern
 @id	ui.expand_subpages	Unterseiten ausklappen
-@id	ui.export_creates_a_user_selected_zip_then_removes_the_66f2bf3400	Export erstellt einen benutzerdefinierten ZIP und entfernt dann den exportierten Sitzungsort.
+@id	ui.export_saves_a_zip_and_keeps_the_session_folder	Der Export speichert die aktuelle Sitzung als ZIP-Datei am gewählten Ort. Der Sitzungsordner bleibt auf dem Datenträger, bis Sie die Telemetrie löschen.
 @id	ui.export_current_session_zip	Aktuelle Sitzung als ZIP exportieren
 @id	ui.export_telemetry_zip	Telemetrie als ZIP exportieren
 @id	ui.eyedropper	Pipette
@@ -557,6 +559,8 @@
 @id	ui.green_2	grün
 @id	ui.grey	grau
 @id	ui.gridcraft_is_not_installed	GridCraft ist nicht installiert
+@id	ui.gridcraft_is_not_installed_adds_a_table	GridCraft ist nicht installiert: fügt stattdessen eine Tabelle zur Seite hinzu
+@id	ui.gridcraft_is_not_installed_a_table_was_added_instead	GridCraft ist nicht installiert, daher wurde stattdessen eine Tabelle eingefügt. Tabelle > In GridCraft umwandeln übergibt sie, sobald GridCraft installiert ist.
 @id	ui.help	Hilfe
 @id	ui.hide	Ausblenden
 @id	ui.hide_everything_but_the_page	Alles außer der Seite ausblenden
@@ -678,6 +682,7 @@
 @id	ui.move_left	Nach links verschieben
 @id	ui.move_right	Nach rechts verschieben
 @id	ui.move_title_and_everything_inside_it_n_item_to_this_n_20c3146ea1	{title} und alles darin ({n}-Element) in den Papierkorb dieses Notizbuchs verschieben?|{title} und alles darin ({n}-Elemente) in den Papierkorb dieses Notizbuchs verschieben?
+@id	ui.move_the_picked_pages_to_this_notebooks_recycle_bin_pages_n	Die ausgewählten Seiten und alles darin in den Papierkorb dieses Notizbuchs verschieben? Seiten: {n}
 @id	ui.move_to_recycle_bin	In den Papierkorb verschieben
 @id	ui.move_up	Nach oben
 @id	ui.moved_moved_strokes_from_this_page_s_old_drawing_ont_11ecd930d5	{moved} Striche vom alten Zeichnungsbereich dieser Seite auf die Seite selbst verschoben
@@ -700,6 +705,7 @@
 @id	ui.new_notebook_2	Neues Notizbuch...
 @id	ui.new_page	Neue Seite
 @id	ui.new_section_button	+ Neuer Abschnitt
+@id	ui.new_page_button	+ Neue Seite
 @id	ui.new_page_2	Neue Seite...
 @id	ui.new_page_cmd_n	Neue Seite (Cmd+N)
 @id	ui.new_page_ctrl_n	Neue Seite (Ctrl+N)
@@ -771,6 +777,7 @@
 @id	ui.open_a_notebook	Notizbuch öffnen
 @id	ui.open_a_page_first	Zuerst eine Seite öffnen
 @id	ui.open_a_page_first_then_drop_files_onto_it	Zuerst eine Seite öffnen, dann Dateien darauf ablegen.
+@id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	NoteCraft wurde beim Anzeigen der letzten Seite beendet, daher wurde sie nicht erneut geöffnet. Öffnen Sie sie aus ihrem Abschnitt, um es noch einmal zu versuchen.
 @id	ui.open_attachment	Anhang öffnen
 @id	ui.open_every_level	Alle Ebenen öffnen
 @id	ui.open_folder	Ordner öffnen
@@ -936,6 +943,11 @@
 @id	ui.size_pt	{size} pt
 @id	ui.small	Klein
 @id	ui.small_squares	Kleine Quadrate
+@id	ui.small_dots	Kleine Punkte
+@id	ui.medium_dots	Mittlere Punkte
+@id	ui.large_dots	Große Punkte
+@id	ui.triangle_dots	Dreieckspunkte
+@id	ui.dot_grids	Punktraster
 @id	ui.source	Quelle
 @id	ui.split	Aufteilen
 @id	ui.spreadsheet	Tabelle
@@ -1569,6 +1581,8 @@
 @id	ui.fit_the_date_box_tip	Das Datumsfeld einer neuen Seite ist so hoch wie sein Datum, wie jedes andere Feld, statt zwanzig leere Zeilen zu enthalten. Klicken Sie darunter, um ein weiteres Feld zu beginnen.
 @id	ui.outline_new_boxes	Neue Felder umranden
 @id	ui.outline_new_boxes_tip	Ein Klick auf das Papier zeigt sofort die Ränder und den Griff des neuen Felds. Deaktivieren Sie dies, um nur die Einfügemarke zu sehen, bis Sie etwas schreiben.
+@id	ui.show_note_containers	Notizcontainer auf Seiten anzeigen
+@id	ui.show_note_containers_tip	Ein Feld zeigt seine Ränder und die Leiste zum Verschieben, solange der Mauszeiger oder die Einfügemarke darin ist. Deaktivieren Sie dies, um nur den Text zu sehen, wie auf Papier.
 @id	ui.scratch_out_on	Eine Durchstreichgeste über Tinte radiert sie jetzt weg.
 @id	ui.scratch_out_off	Eine Durchstreichgeste ist jetzt Tinte wie jede andere.
 @id	ui.change_page_date	Datum und Uhrzeit ändern…
@@ -1883,7 +1897,6 @@
 @id	ui.insert_space_how	Ziehen Sie dort nach unten, wo Sie mehr Platz möchten, oder nach oben, um Platz zu entfernen. Esc legt das Werkzeug ab.
 @id	ui.pen_keys_typing	Tippen (Alt+0)
 @id	ui.pen_keys_picked	Stift {number} (Alt+{number})
-@id	ui.spreadsheet_gridcraft_is_not_installed	Tabelle: GridCraft ist nicht installiert
 @id	ui.redo_stroke	Strich\nwiederherstellen
 @id	ui.put_back_the_stroke_undo_stroke_took_back	Den Strich wiederherstellen, den „Strich rückgängig“ entfernt hat
 @id	ui.version_and_updates	Version und Updates
@@ -2322,3 +2335,57 @@
 @id	ui.stored_in_name	Gespeichert in {name}
 @id	ui.cloud_notebooks_info	Ein Notizbuch in einem Cloud-Ordner (OneDrive, Google Drive, Dropbox, kDrive, Nextcloud, ownCloud, iCloud Drive) wird von der App des jeweiligen Anbieters synchronisiert. NoteCraft selbst lädt nie etwas hoch.
 @id	ui.new_notebook_goes_in_folder	Das Notizbuch wird in {folder} erstellt.
+@id	ui.send_to_notecraft	An NoteCraft senden
+@id	ui.print_to_notecraft	In NoteCraft drucken
+@id	ui.always_ask_where_to_send	Immer fragen, wohin gesendet werden soll
+@id	ui.to_current_page	Auf die aktuelle Seite
+@id	ui.to_new_page_in_current_section	Auf eine neue Seite im aktuellen Abschnitt
+@id	ui.print_to_notecraft_section_missing	Der für Ausdrucke gewählte Abschnitt ist nicht mehr vorhanden. NoteCraft fragt bei jedem Ausdruck, wohin er gesendet werden soll.
+@id	ui.print_to_notecraft_unavailable	Drucken in NoteCraft ist auf diesem Gerät nicht verfügbar.
+@id	ui.print_to_notecraft_folder	In diesen Ordner gedruckte Dokumente kommen in NoteCraft: {folder}
+@id	ui.open_the_print_folder	Druckordner öffnen
+@id	ui.print_to_notecraft_hint	Sie können auch in jedem Programm als PDF drucken und die PDF in diesem Ordner speichern.
+@id	ui.print_to_notecraft_saved	Gespeichert, wohin an NoteCraft gesendete Ausdrucke gehen.
+@id	ui.select_location_in_notecraft	Ort in NoteCraft auswählen
+@id	ui.pick_a_location_in_notecraft_for	Wählen Sie einen Ort in NoteCraft für {title}:
+@id	ui.search_for_section_or_page_titles	Nach Abschnitts- oder Seitentiteln suchen
+@id	ui.location_title_in_place	{title} in {place}
+@id	ui.print_sent_to_notecraft	{title} wurde an NoteCraft gesendet: {count} gedruckte Seiten.
+@id	ui.print_not_sent_to_notecraft	{title} konnte nicht an NoteCraft gesendet werden: {error}. Das Dokument liegt in {folder}.
+@id	ui.print_to_notecraft_cancelled	{title} wurde nicht an NoteCraft gesendet.
+@id	ui.printer_looking	Der Drucker "Send to NoteCraft" wird gesucht...
+@id	ui.printer_installed	Der Drucker "Send to NoteCraft" ist installiert. Drucken Sie aus jedem Programm darauf.
+@id	ui.printer_missing	Der Drucker "Send to NoteCraft" ist nicht installiert.
+@id	ui.printer_installed_mac	"Send to NoteCraft" steht in jedem Programm im PDF-Menü des Druckdialogs.
+@id	ui.printer_missing_mac	"Send to NoteCraft" steht nicht im PDF-Menü des Druckdialogs.
+@id	ui.printer_working	"Send to NoteCraft" wird eingerichtet...
+@id	ui.printer_failed	"Send to NoteCraft" konnte nicht eingerichtet werden: {error}
+@id	ui.add_the_printer	Drucker "Send to NoteCraft" hinzufügen
+@id	ui.remove_the_printer	Drucker "Send to NoteCraft" entfernen
+@id	ui.add_to_the_pdf_menu	"Send to NoteCraft" zum PDF-Menü hinzufügen
+@id	ui.remove_from_the_pdf_menu	"Send to NoteCraft" aus dem PDF-Menü entfernen
+@id	ui.printer_hint_windows	Zum Hinzufügen oder Entfernen des Druckers wird um Administratorrechte gebeten. Wird etwas darauf gedruckt, startet NoteCraft, falls es nicht läuft.
+@id	ui.printer_hint_mac	Die Auswahl im PDF-Menü öffnet NoteCraft, falls es nicht läuft.
+@id	ui.printer_hint_linux	Zum Hinzufügen oder Entfernen des Druckers wird um Administratorrechte gebeten. Die deb- und rpm-Pakete fügen ihn bei der Installation hinzu. Wird etwas darauf gedruckt, startet NoteCraft, falls es nicht läuft.
+@id	ui.printer_needs_permission	Die Administratorrechte wurden nicht erteilt.
+@id	ui.printer_added	"Send to NoteCraft" ist bereit. Drucken Sie aus jedem Programm darauf.
+@id	ui.printer_removed	"Send to NoteCraft" wurde entfernt.
+@id	ui.options_general	Allgemein
+@id	ui.options_pages	Seiten
+@id	ui.options_pen_and_input	Stift und Eingabe
+@id	ui.options_notebooks	Notizbücher
+@id	ui.options_updates	Updates
+@id	ui.options_privacy	Datenschutz und Diagnose
+@id	ui.options_reset	Zurücksetzen
+@id	ui.language_and_region	Sprache und Region
+@id	ui.display	Anzeige
+@id	ui.ribbon	Menüband
+@id	ui.page_layout	Seitenlayout
+@id	ui.options_new_pages	Neue Seiten
+@id	ui.pen_and_touch	Stift und Touch
+@id	ui.switch_on	Ein
+@id	ui.switch_off	Aus
+@id	ui.file_info	Informationen
+@id	ui.file_share	Freigeben
+@id	ui.file_export	Exportieren
+@id	ui.file_about	Info

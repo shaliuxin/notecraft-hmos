@@ -20,6 +20,8 @@
 //! - A finger held still for a long press and lifted where it came down opens the page's menu
 //!   there, as a right click does (issue #714), unless it draws. So does a stylus held still where
 //!   a pen does not draw (`pen_menu`).
+//! - On the notebooks list and the page list a finger taps a row, drags to scroll, and held
+//!   still and lifted in place opens the row's menu without clicking it first (issue #792).
 //! - A second finger turns a held or panning finger into a two-finger gesture: egui's own pinch
 //!   and two-finger scroll take it from there.
 //! - A pen (a contact that reports a force) always writes. Every finger on the glass when it
@@ -45,11 +47,20 @@ pub(crate) enum Drag {
     Ink,
     Pan,
     PanOrClick,
+    /// A list's rows (the notebooks list, the page list; issue #792): a tap clicks, a drag scrolls,
+    /// and a long press lifted in place opens the row's menu without clicking the row. The press
+    /// never goes out as a mouse's, so a held row is not opened under its menu.
+    List,
 }
 
 impl Drag {
     fn pans(self) -> bool {
-        matches!(self, Self::Pan | Self::PanOrClick)
+        matches!(self, Self::Pan | Self::PanOrClick | Self::List)
+    }
+
+    /// Held still, the finger stays held: a long press is only ever a menu.
+    fn holds(self) -> bool {
+        matches!(self, Self::Pan | Self::List)
     }
 }
 
@@ -83,6 +94,11 @@ struct Pen {
     start: Pos2,
     since: f64,
     still: bool,
+    /// Where it came down on a list row (issue #792). The router makes no press until the pen
+    /// travels, so a pen held still and lifted can open the row's menu without clicking it.
+    list: bool,
+    /// Whether the router has pressed for the pen, once it has travelled off a list row.
+    pressed: bool,
 }
 
 /// What happens to the pointer events that follow a touch in the frame's events: the window
@@ -130,10 +146,11 @@ impl Router {
             match event {
                 Event::Touch { id, phase, pos, force, .. } => {
                     self.settle_pen(&mut follow, &mut out);
-                    let pen = force.is_some() || self.pen.is_some_and(|p| p.id == id);
+                    let pen = force.is_some() || crate::stylus::is_eraser(id) || self.pen.is_some_and(|p| p.id == id);
                     follow = if pen {
                         tap_to_type = None;
-                        self.pen_touch(event, id, phase, pos, time, &mut out)
+                        let list = phase == TouchPhase::Start && matches!(target(pos).0, Drag::List);
+                        self.pen_touch(event, id, phase, pos, time, list, &mut out)
                     } else {
                         if phase == TouchPhase::Start {
                             tap_to_type = None;
@@ -161,12 +178,21 @@ impl Router {
                             }
                         }
                         Follow::PenStart(_) => {
-                            // The window layer presses for the pen: it follows the pen itself.
-                            if let Some(pen) = self.pen.as_mut() {
-                                pen.made = Some(false);
+                            if self.pen.is_some_and(|p| p.list) {
+                                // On a list row the router makes the pen's press, once it travels
+                                // (issue #792): the window layer's own press is dropped here.
+                                if let Some(pen) = self.pen.as_mut() {
+                                    pen.made = Some(true);
+                                }
+                                follow = Follow::Drop;
+                            } else {
+                                // The window layer presses for the pen: it follows the pen itself.
+                                if let Some(pen) = self.pen.as_mut() {
+                                    pen.made = Some(false);
+                                }
+                                follow = Follow::PenPass;
+                                out.push(event);
                             }
-                            follow = Follow::PenPass;
-                            out.push(event);
                         }
                     }
                 }
@@ -183,7 +209,7 @@ impl Router {
         // that travelled pans however long the frame was.
         for (_, finger) in &mut self.fingers {
             if let Finger::Held { start, since, press, drag, .. } = *finger
-                && drag != Drag::Pan
+                && !drag.holds()
                 && time - since >= LONG_PRESS
             {
                 if let Some(modifiers) = press {
@@ -231,7 +257,7 @@ impl Router {
         self.fingers
             .iter()
             .filter_map(|(_, f)| match f {
-                Finger::Held { since, drag, .. } if *drag != Drag::Pan => Some(since + LONG_PRESS),
+                Finger::Held { since, drag, .. } if !drag.holds() => Some(since + LONG_PRESS),
                 _ => None,
             })
             .reduce(f64::min)
@@ -241,11 +267,14 @@ impl Router {
     /// layer follows a finger, so the pen's pointer is made here from now on.
     fn settle_pen(&mut self, follow: &mut Follow, out: &mut Vec<Event>) {
         if let Follow::PenStart(at) = *follow {
+            let list = self.pen.is_some_and(|p| p.list);
             if let Some(pen) = self.pen.as_mut() {
                 pen.made = Some(true);
             }
-            out.push(Event::PointerMoved(at));
-            out.push(press_event(at, true, Modifiers::NONE));
+            if !list {
+                out.push(Event::PointerMoved(at));
+                out.push(press_event(at, true, Modifiers::NONE));
+            }
             *follow = Follow::Drop;
         }
     }
@@ -368,7 +397,9 @@ impl Router {
                         out.push(event);
                         // Where a finger only pans it never became a mouse: held still long enough
                         // and lifted in place, it opens the menu, and nothing is clicked (issue #714).
-                        if lifted && drag == Drag::Pan && time - since >= LONG_PRESS && start.distance(pos) <= SLOP {
+                        // A list's row held so opens its menu the same way, unclicked (issue #792).
+                        let long = time - since >= LONG_PRESS && start.distance(pos) <= SLOP;
+                        if lifted && drag.holds() && long {
                             self.menu_at = Some(start);
                         }
                         let Some(modifiers) = press.filter(|_| lifted) else { return Follow::MovesOnly };
@@ -377,7 +408,7 @@ impl Router {
                             *tap_to_type = Some(start);
                             return Follow::MovesOnly;
                         }
-                        if drag == Drag::Pan {
+                        if drag == Drag::Pan || (drag == Drag::List && long) {
                             return Follow::MovesOnly;
                         }
                         // Without a Type gesture, return the held press to the original tool.
@@ -411,7 +442,7 @@ impl Router {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn pen_touch(&mut self, event: Event, id: TouchId, phase: TouchPhase, pos: Pos2, time: f64, out: &mut Vec<Event>) -> Follow {
+    fn pen_touch(&mut self, event: Event, id: TouchId, phase: TouchPhase, pos: Pos2, time: f64, list: bool, out: &mut Vec<Event>) -> Follow {
         match phase {
             TouchPhase::Start => {
                 // Every finger on the glass is a palm now. egui is told each has gone, so its
@@ -436,24 +467,58 @@ impl Router {
                     *finger = Finger::Palm;
                 }
                 self.fingers = fingers;
-                self.pen = Some(Pen { id, made: None, start: pos, since: time, still: self.pen_menu });
+                // The eraser end held still erases, and opens no page menu.
+                let menu = self.pen_menu && !crate::stylus::is_eraser(id);
+                self.pen = Some(Pen { id, made: None, start: pos, since: time, still: menu || list, list, pressed: false });
                 out.push(event);
                 Follow::PenStart(pos)
             }
             TouchPhase::Move | TouchPhase::End | TouchPhase::Cancel => {
                 let made = self.pen.is_some_and(|p| p.id == id && p.made == Some(true));
+                let mut list_pen = None;
                 if let Some(pen) = self.pen.as_mut().filter(|p| p.id == id) {
                     pen.still &= pen.start.distance(pos) <= SLOP;
                     if phase == TouchPhase::End && pen.still && time - pen.since >= LONG_PRESS {
                         self.menu_at = Some(pen.start);
                     }
+                    if pen.list && made {
+                        list_pen = Some((pen.start, pen.still, pen.pressed));
+                    }
                 }
+                let menu = list_pen.is_some() && self.menu_at.is_some();
                 if matches!(phase, TouchPhase::End | TouchPhase::Cancel) && self.pen.is_some_and(|p| p.id == id) {
                     self.pen = None;
                 }
                 out.push(event);
                 if !made {
                     return Follow::Pass;
+                }
+                if let Some((start, still, pressed)) = list_pen {
+                    // On a list row the press waits until the pen travels or lifts. A pen that lifts
+                    // in place after a long press opens the row's menu and clicks nothing (#792).
+                    let mut pressed = pressed;
+                    if phase == TouchPhase::Move && !still && !pressed {
+                        out.push(Event::PointerMoved(start));
+                        out.push(press_event(start, true, Modifiers::NONE));
+                        pressed = true;
+                    }
+                    if let Some(pen) = self.pen.as_mut().filter(|p| p.id == id) {
+                        pen.pressed = pressed;
+                    }
+                    match phase {
+                        TouchPhase::Move if pressed => out.push(Event::PointerMoved(pos)),
+                        TouchPhase::Move => {}
+                        _ if menu => {}
+                        _ => {
+                            if !pressed {
+                                out.push(Event::PointerMoved(start));
+                                out.push(press_event(start, true, Modifiers::NONE));
+                            }
+                            out.push(press_event(pos, false, Modifiers::NONE));
+                            out.push(Event::PointerGone);
+                        }
+                    }
+                    return Follow::Drop;
                 }
                 match phase {
                     TouchPhase::Move => out.push(Event::PointerMoved(pos)),
@@ -785,6 +850,40 @@ mod tests {
         assert_eq!(secondary_clicks(&up), vec![(AT, true), (AT, false)]);
     }
 
+    /// Issue #792: on a list (the notebooks list, the page list) a finger's tap clicks the row, its
+    /// drag scrolls the list, and a long press lifted in place opens the row's menu without
+    /// clicking the row first, which would open a page and cover the list on a phone.
+    #[test]
+    fn on_a_list_a_tap_clicks_a_drag_scrolls_and_a_long_press_opens_the_menu_alone() {
+        let target = |_| (Drag::List, false);
+        let route = |r: &mut Router, mut events: Vec<Event>, time: f64| {
+            let _ = r.route(&mut events, time, target);
+            events
+        };
+        let primaries = |events: &[Event]| events.iter().filter(|e| matches!(e, Event::PointerButton { button: PointerButton::Primary, .. })).count();
+
+        let mut r = Router::default();
+        let mut tap = route(&mut r, finger(TouchPhase::Start, AT), 0.0);
+        tap.extend(route(&mut r, finger(TouchPhase::End, AT), 0.1));
+        assert_eq!(presses(&tap), vec![(AT, true), (AT, false)], "a tap is a click: {tap:?}");
+        assert!(secondary_clicks(&tap).is_empty());
+
+        let mut held = route(&mut r, finger(TouchPhase::Start, AT), 1.0);
+        held.extend(route(&mut r, Vec::new(), 1.0 + LONG_PRESS + 0.01));
+        let wobble = AT + Vec2::new(2.0, 1.0);
+        held.extend(route(&mut r, finger(TouchPhase::Move, wobble), 1.0 + LONG_PRESS + 0.05));
+        let up = route(&mut r, finger(TouchPhase::End, wobble), 1.0 + LONG_PRESS + 0.1);
+        assert_eq!(secondary_clicks(&up), vec![(AT, true), (AT, false)], "a right click where the finger came down: {up:?}");
+        assert_eq!(primaries(&held) + primaries(&up), 0, "and no click on the row: {held:?} {up:?}");
+
+        let mut dragged = route(&mut r, finger(TouchPhase::Start, AT), 3.0);
+        dragged.extend(route(&mut r, finger(TouchPhase::Move, AT + Vec2::new(0.0, -40.0)), 3.1));
+        dragged.extend(route(&mut r, finger(TouchPhase::End, AT + Vec2::new(0.0, -40.0)), 3.9));
+        assert!(!wheels(&dragged).is_empty(), "a drag scrolls: {dragged:?}");
+        assert_eq!(primaries(&dragged), 0, "and clicks nothing: {dragged:?}");
+        assert!(secondary_clicks(&dragged).is_empty());
+    }
+
     /// A finger that draws (an ink tool for fingers) opens no menu: its press is ink.
     #[test]
     fn a_finger_long_press_with_ink_in_hand_opens_no_menu() {
@@ -811,6 +910,14 @@ mod tests {
             r.route(&mut up, LONG_PRESS + 0.1, target);
             assert_eq!(!secondary_clicks(&up).is_empty(), menu, "pen menu {pen_menu}: {up:?}");
         }
+        // The eraser end held still erases: it opens no menu where the tip would.
+        let eraser = |phase, pos| contact(9 | crate::stylus::ERASER_TOUCH_BIT, phase, pos, Some(0.5), true);
+        let mut r = Router { pen_menu: true, ..Router::default() };
+        let mut down = eraser(TouchPhase::Start, AT);
+        r.route(&mut down, 0.0, |_| (Drag::Pan, false));
+        let mut up = eraser(TouchPhase::End, AT);
+        r.route(&mut up, LONG_PRESS + 0.1, |_| (Drag::Pan, false));
+        assert!(secondary_clicks(&up).is_empty(), "the eraser end: {up:?}");
         // A quick stylus tap opens none.
         let mut r = Router { pen_menu: true, ..Router::default() };
         let mut down = pen(TouchPhase::Start, AT);

@@ -60,8 +60,14 @@ fail() {
     echo "FAIL $*" | tee -a "$REPORT"
     save_logcat "$DIST/smoke-logcat.txt"
     adb exec-out screencap -p > "$DIST/smoke-failure.png" 2>/dev/null || true
+    # The last successful tree is diagnostic only; assertions always use a fresh dump.
     if [[ -s "$WORK/ui.xml" ]]; then
         cp "$WORK/ui.xml" "$DIST/smoke-ui.txt"
+    elif [[ -s "$WORK/last-ui.xml" ]]; then
+        cp "$WORK/last-ui.xml" "$DIST/smoke-last-ui.txt"
+    fi
+    if [[ -s "$WORK/last-dump-error.log" ]]; then
+        cp "$WORK/last-dump-error.log" "$DIST/smoke-ui-dump.txt"
     fi
     echo "The log is in $DIST/smoke-logcat.txt and the screen in $DIST/smoke-failure.png." >&2
     exit 1
@@ -157,46 +163,76 @@ start_activity() {
 # The accessibility tree, as uiautomator reads it, in $WORK/ui.xml.
 dump() {
     # A failed dump must not let the previous screen satisfy the next assertion.
-    adb shell 'rm -f /sdcard/notecraft-ui.xml && uiautomator dump /sdcard/notecraft-ui.xml' >/dev/null 2>&1 &&
-        adb pull /sdcard/notecraft-ui.xml "$WORK/ui.xml" >/dev/null 2>&1 || : > "$WORK/ui.xml"
+    if adb shell 'rm -f /sdcard/notecraft-ui.xml && uiautomator dump /sdcard/notecraft-ui.xml' > "$WORK/dump.log" 2>&1 &&
+        adb pull /sdcard/notecraft-ui.xml "$WORK/ui.xml" >> "$WORK/dump.log" 2>&1 &&
+        [[ -s "$WORK/ui.xml" ]]; then
+        cp "$WORK/ui.xml" "$WORK/last-ui.xml"
+    else
+        : > "$WORK/ui.xml"
+        # Keep the newest failed sample even if a later dump succeeds but lacks the field.
+        { echo "Accessibility dump failed or returned an empty tree."; cat "$WORK/dump.log"; } > "$WORK/last-dump-error.log"
+    fi
 }
 
 # Prints "x y" for the centre of the first node whose text or description is $1 (exactly, or
-# starting with it when $2 is "prefix"), or nothing.
+# starting with it when $2 is "prefix"), or nothing. An optional $3 restricts the node
+# to an editable field with this label and checks its actual text instead.
+# With focused-text mode, report that visible, focused field value (including empty).
 find_node() {
-    python3 - "$WORK/ui.xml" "$1" "${2:-exact}" <<'PY'
+    python3 - "$WORK/ui.xml" "$1" "${2:-exact}" "${3:-}" <<'PY'
 import re, sys
 import xml.etree.ElementTree as ET
 try:
     root = ET.parse(sys.argv[1]).getroot()
 except Exception:
     sys.exit(0)
-want, mode = sys.argv[2], sys.argv[3]
+want, mode, field = sys.argv[2:]
 for node in root.iter("node"):
-    for label in (node.get("content-desc", ""), node.get("text", "")):
-        if label == want or (mode == "prefix" and label.startswith(want)):
-            x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
-            if x2 > x1 and y2 > y1:
-                print((x1 + x2) // 2, (y1 + y2) // 2)
-                sys.exit(0)
+    if field and (node.get("class") != "android.widget.EditText"
+                  or node.get("content-desc") != field):
+        continue
+    labels = (node.get("text", ""),) if field else (node.get("content-desc", ""), node.get("text", ""))
+    if mode == "focused-text":
+        matches = field and node.get("focused") == "true"
+    else:
+        matches = any(label == want or (mode == "prefix" and label.startswith(want)) for label in labels)
+    if not matches:
+        continue
+    bounds = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+    if len(bounds) != 4:
+        continue
+    x1, y1, x2, y2 = bounds
+    if x2 > x1 and y2 > y1:
+        if mode == "focused-text":
+            print("text=" + labels[0])
+        else:
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+        sys.exit(0)
 PY
 }
 
-# Taps the node named $1, waiting up to 20 seconds for it to appear.
-tap() {
+# Poll for a node using fresh dumps; never reuse the previous screen after a failed dump.
+wait_for_node() {
     local i at
     for ((i = 0; i < 10; i++)); do
         dump
-        at="$(find_node "$1" "${2:-exact}")"
+        at="$(find_node "$@")"
         if [[ -n "$at" ]]; then
-            # shellcheck disable=SC2086
-            adb shell input tap $at
-            sleep 1
+            printf '%s\n' "$at"
             return 0
         fi
         sleep 2
     done
-    fail "no \"$1\" on screen"
+    return 1
+}
+
+# Tap once, only after the requested node appears.
+tap() {
+    local at
+    at="$(wait_for_node "$@")" || fail "no \"$1\" on screen"
+    # shellcheck disable=SC2086
+    adb shell input tap $at
+    sleep 1
 }
 
 # Succeeds when a node named $1 is on screen.
@@ -251,10 +287,11 @@ for step in Next Next Next Next Finish; do
     tap "$step"
     sleep 1
 done
+# Installing and opening Welcome can outlast the first accessibility dump after Finish.
+# Keep the same assertion, but wait for the real Welcome page to appear.
+wait_for_node "Welcome to NoteCraft" prefix >/dev/null || fail "the Welcome notebook did not open"
 alive "wizard"
 pass "wizard: finished"
-
-shown "Welcome to NoteCraft" prefix || fail "the Welcome notebook did not open"
 pass "the Welcome notebook opened"
 
 # Type into the page title and check it is saved: reopen NoteCraft and look for the words.
@@ -284,26 +321,70 @@ tap "Home"
 alive "Home tab"
 pass "Draw and Home tabs switch"
 
+# The emulator can drop even paced synthetic keystrokes. Confirm each prefix in the
+# focused EditText, and retry a key only after two fresh readings of the old value.
+type_format() {
+    local label="$1" value="$2" i sample actual previous next unchanged
+    tap "" exact "$label"
+    dump
+    [[ "$(find_node "" focused-text "$label")" == "text=" ]] ||
+        fail "date/time: $label was not focused and empty"
+    for ((i = 0; i < ${#value}; i++)); do
+        previous="text=${value:0:i}"
+        next="text=${value:0:i+1}"
+        unchanged=0
+        adb shell input text "${value:i:1}"
+        for ((sample = 0; sample < 6; sample++)); do
+            dump
+            actual="$(find_node "" focused-text "$label")"
+            if [[ "$actual" == "$next" ]]; then
+                break
+            elif [[ "$actual" == "$previous" ]]; then
+                unchanged=$((unchanged + 1))
+                if [[ "$unchanged" == 2 && "$sample" -lt 5 ]]; then
+                    adb shell input text "${value:i:1}"
+                    unchanged=0
+                fi
+            elif [[ -n "$actual" ]]; then
+                fail "date/time: $label received unexpected text at character $((i+1))"
+            else
+                # No fresh focused field: don't infer a dropped key or send more input.
+                unchanged=0
+            fi
+        done
+        if [[ "$actual" != "$next" ]]; then
+            if [[ ! -s "$WORK/ui.xml" ]]; then
+                fail "date/time: no fresh accessibility tree for $label at character $((i+1))"
+            elif [[ -z "$actual" ]]; then
+                fail "date/time: $label was not visible and focused at character $((i+1))"
+            fi
+            fail "date/time: $label did not accept character $((i+1))"
+        fi
+    done
+}
+
 # File > Options saves the formats as a pair. A fixed preview makes this independent of
 # the emulator's date, clock, and time zone.
 tap "File"
 tap "Options"
 tap "Date and time formats"
-tap "Date format"
-adb shell input text '%Y/%m/%d'
-tap "Time format"
-adb shell input text '%H.%M'
+date_format='%Y/%m/%d'
+time_format='%H.%M'
+type_format "Date format" "$date_format"
+type_format "Time format" "$time_format"
 if adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; then
     adb shell input keyevent KEYCODE_BACK
 fi
-shown "2001/02/03, 17.08" || fail "date/time: the preview did not use both formats"
+wait_for_node "$date_format" exact "Date format" >/dev/null || fail "date/time: the Date format field did not receive the expected text"
+wait_for_node "$time_format" exact "Time format" >/dev/null || fail "date/time: the Time format field did not receive the expected text"
+wait_for_node "2001/02/03, 17.08" >/dev/null || fail "date/time: the preview did not use both formats"
 tap "Save formats"
 adb shell am force-stop "$PACKAGE"
 open_window "relaunch to verify formats"
 tap "File"
 tap "Options"
 tap "Date and time formats"
-shown "2001/02/03, 17.08" || fail "date/time: the formats did not persist after restart"
+wait_for_node "2001/02/03, 17.08" >/dev/null || fail "date/time: the formats did not persist after restart"
 pass "date/time: custom formats previewed, saved, and persisted after restart"
 
 echo "All checks passed." | tee -a "$REPORT"

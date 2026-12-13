@@ -302,7 +302,7 @@ fn char_at_spans(
     let spans = preview::tagged(spans).map(|(_, stripped)| stripped).unwrap_or_else(|| spans.to_vec());
     let edit = InlineEdit::from_spans(&spans);
     let text = edit.text().to_owned();
-    let colour = if strong { t.strong } else { t.text };
+    let colour = if strong { t.strong } else { ui.style().visuals.text_color() };
     let mut job = preview::edit_job(ui, edit.spans(), size, colour, t, page, width.max(1.0));
     pagetext::floor_lines(ui.ctx(), &mut job, crate::bidi::current_floor());
     char_at_laid(ui, job, &text, offset)
@@ -1410,6 +1410,7 @@ pub fn is_title_echo(blocks: &[Block], i: usize, title: &str) -> bool {
 /// Where the page's stamp, the date and time below its title, was drawn: its block and its
 /// rectangle, with the pass it was drawn in, so the page's menu can offer to change it when it
 /// is opened over it (issue #541).
+/// Takes egui's context lock, so call it before `ctx.data`, never inside it (see `block_emoji::open_id`).
 fn stamp_place_id(ctx: &egui::Context) -> egui::Id {
     egui::Id::new(("page-stamp-place", ctx.viewport_id()))
 }
@@ -1433,9 +1434,8 @@ fn note_stamp(ui: &mut Ui, blocks: &[Block], i: usize, top: f32) {
 /// The page's stamp block and where it was drawn, if it was drawn this pass or the one before.
 pub fn stamp_place(ctx: &egui::Context) -> Option<(usize, egui::Rect)> {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<(usize, egui::Rect, u64)>(stamp_place_id(ctx)))
-        .filter(|(_, _, drawn)| pass.saturating_sub(*drawn) <= 1)
-        .map(|(i, rect, _)| (i, rect))
+    let id = stamp_place_id(ctx);
+    ctx.data(|d| d.get_temp::<(usize, egui::Rect, u64)>(id)).filter(|(_, _, drawn)| pass.saturating_sub(*drawn) <= 1).map(|(i, rect, _)| (i, rect))
 }
 
 pub fn is_page_stamp(blocks: &[Block], i: usize) -> bool {
@@ -2097,6 +2097,27 @@ fn blink_phase(since: f64, on: f32, off: f32) -> (bool, f32) {
 /// A light frame around the block the caret is in, the way a container is outlined in
 /// OneNote, so it is plain which block is being written in and where it ends. Blocks that
 /// are only being read get nothing, so a page at rest stays quiet.
+/// The colour block `i`'s words are drawn in when it is finished (preview.rs): a heading's
+/// strong colour, the muted one of a quote and of the page's date stamp, and egui's text colour
+/// for the rest. The editor writes in the same colour, so a line keeps its colour when the caret
+/// arrives (issue #846).
+fn finished_colour(ui: &Ui, blocks: &[Block], i: usize, t: &Tokens) -> egui::Color32 {
+    match blocks.get(i) {
+        Some(Block::Heading { .. }) => t.strong,
+        Some(Block::Quote(..)) => t.muted,
+        _ if is_page_stamp(blocks, i) => t.muted,
+        _ => ui.style().visuals.text_color(),
+    }
+}
+
+/// The room a finished block leaves below its words (preview.rs), left below the block being
+/// written in too, so the lines under it do not move when the caret arrives (issue #846).
+fn room_below(ui: &mut Ui, block: &Block, zoom: f32) {
+    if matches!(block, Block::Paragraph(..) | Block::Quote(..) | Block::Code { .. } | Block::MathBlock(..)) {
+        ui.add_space(4.0 * zoom);
+    }
+}
+
 fn frame_block(ui: &Ui, top: f32, editing: bool, t: &Tokens, zoom: f32) {
     if !editing {
         return;
@@ -2843,7 +2864,7 @@ pub fn show_blocks(
             // source look.
             let rich = spans_of(&block).is_some();
             let mut live = inline.clone();
-            let colour = if strong { t.strong } else { t.text };
+            let colour = finished_colour(ui, blocks, i, t);
             let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
                 let mut job = if rich {
                     live.parse(text.as_str());
@@ -2887,7 +2908,7 @@ pub fn show_blocks(
                         if let Some(done) = lead(ui, &block, t) {
                             ticked = Some(done);
                         }
-                        let w = write_rtl(ui, c, size, t, id, page);
+                        let w = write_rtl(ui, c, size, colour, t, id, page);
                         let resp = w.response.clone();
                         wrote = Some(w);
                         resp
@@ -2946,8 +2967,17 @@ pub fn show_blocks(
                         }
                     }
                 }
+                // A finished block is drawn in a scope, which leaves the item spacing after its
+                // words inside it as well as after it; the row here leaves it once, so it is left
+                // again and the lines below do not move up when the caret arrives (issue #846).
+                // A finished list item ends with its row, so nothing is left inside it and the gap
+                // is not added again: the line under it stays put too.
+                if !matches!(block, Block::Item { .. }) {
+                    ui.add_space(ui.spacing().item_spacing.y);
+                }
                 note_stamp(ui, blocks, i, top);
                 frame_block(ui, top, outlined, t, zoom);
+                room_below(ui, &block, zoom);
                 paragraph_header_below(ui, page_dir, blocks, i, &mut changed, zoom);
                 if let Some(a) = action.take() {
                     apply_keeping_widths(a, blocks, caret, &mut changed, cols);
@@ -2962,12 +2992,42 @@ pub fn show_blocks(
                 });
                 ui.add_space(4.0);
             }
+            // Tab and Shift+Tab indented in a code block this frame, and a language chosen from
+            // its header (issue #898).
+            let mut tabbed = false;
+            let mut new_language: Option<String> = None;
             let resp = ui
                 .with_layout(row, |ui| {
                     if let Some(done) = lead(ui, &block, t) {
                         ticked = Some(done);
                     }
                     let multiline = matches!(block, Block::Code { .. } | Block::MathBlock(_, _));
+                    // In code, Tab indents and Shift+Tab outdents the lines the selection is on, as
+                    // in a code editor, rather than sending the keyboard to the next control (#898).
+                    if matches!(block, Block::Code { .. })
+                        && ui.memory(|m| m.has_focus(id))
+                        && let Some(outdent) = ui.input_mut(|i| {
+                            if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
+                                Some(true)
+                            } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
+                                Some(false)
+                            } else {
+                                None
+                            }
+                        })
+                        && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id)
+                        && let Some(range) = state.cursor.char_range()
+                    {
+                        let (primary, secondary) = (range.primary.index.0, range.secondary.index.0);
+                        let (text, (p, s)) = code_tab(&c.text, primary, secondary, outdent);
+                        if text != c.text {
+                            c.text = text;
+                            tabbed = true;
+                        }
+                        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(s), egui::text::CCursor::new(p))));
+                        state.store(ui.ctx(), id);
+                        c.selection = (p.min(s), p.max(s));
+                    }
                     // A caret moved into this block by a key lands where the move asked (the start from Down),
                     // not at the end the text field kept from before.
                     // The text field moves its cursor to the end when it gains focus, a frame after the
@@ -2997,21 +3057,46 @@ pub fn show_blocks(
                             .inner_margin(8.0)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                if let Block::Code { lang, .. } = &block
-                                    && !notecraft_formats::markdown::code_lang(lang).1.is_empty()
-                                {
-                                    ui.label(egui::RichText::new(notecraft_formats::markdown::code_lang(lang).1).size(12.0 * zoom).color(t.muted));
+                                // The row this block sits in is horizontal; the header goes above the code, as in view.
+                                ui.vertical(|ui| {
+                                // The code's language: its header row and its colours (issue #898).
+                                let language = match &block {
+                                    Block::Code { lang, .. } => Some(notecraft_formats::markdown::code_lang(lang).1.to_string()),
+                                    _ => None,
+                                };
+                                if let Some(language) = &language {
+                                    new_language = crate::preview::code_header(ui, language, &c.text, t, zoom, true);
                                 }
                                 let at = (i, c.text.clone(), c.selection);
+                                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                                    let mut job = match &language {
+                                        Some(language) => crate::preview::code_job(ui, language, text.as_str(), t, size, wrap),
+                                        None => egui::text::LayoutJob::simple(
+                                            text.as_str().to_string(),
+                                            egui::FontId::monospace(size),
+                                            ui.visuals().text_color(),
+                                            wrap,
+                                        ),
+                                    };
+                                    // As egui's own layouter does: the block's alignment, and spaces typed at a line's end kept.
+                                    job.halign = align;
+                                    job.keep_trailing_whitespace = true;
+                                    ui.fonts_mut(|f| f.layout_job(job))
+                                };
                                 steady_blink(ui, (at.0, &at.1, at.2), |ui| {
                                     egui::TextEdit::multiline(&mut GraphemeBuffer(&mut c.text))
                                         .id(id)
+                                        // Tab stays in the code, where it indents (issue #898).
+                                        .lock_focus(language.is_some())
                                         .frame(egui::Frame::NONE)
                                         .desired_width(ui.available_width())
                                         .horizontal_align(align)
                                         .font(egui::FontId::monospace(size))
+                                        .layouter(&mut layouter)
                                         .show(ui)
                                 })
+                                })
+                                .inner
                             })
                             .inner
                     } else {
@@ -3249,7 +3334,15 @@ pub fn show_blocks(
                     None => resp.scroll_to_me(Some(egui::Align::Center)),
                 }
             }
-            if resp.changed() {
+            if let Some(chosen) = new_language.take()
+                && let Some(Block::Code { lang, .. }) = blocks.get_mut(i)
+            {
+                // The numbered lines stay as they were; only the language changes.
+                let numbered = notecraft_formats::markdown::code_lang(lang).0;
+                *lang = if numbered { format!("{}{chosen}", notecraft_formats::markdown::NUMBERED) } else { chosen };
+                changed.blocks = true;
+            }
+            if resp.changed() || tabbed {
                 // What was typed goes into the block at once, so the page and the file
                 // follow the caret without waiting for it to leave the block.
                 if let Some(b) = blocks.get_mut(i) {
@@ -3323,6 +3416,7 @@ pub fn show_blocks(
             }
             note_stamp(ui, blocks, i, top);
             frame_block(ui, top, outlined, t, zoom);
+            room_below(ui, &block, zoom);
             paragraph_header_below(ui, page_dir, blocks, i, &mut changed, zoom);
         } else {
             // A finished block. Clicking it puts the caret in it, under the pointer, and a
@@ -3900,8 +3994,11 @@ pub fn pasted(text: &str) -> Pasted {
     if lines.iter().any(|l| l.contains('\t')) {
         let rows: Vec<Vec<String>> = lines.iter().map(|l| l.split('\t').map(|c| c.trim().to_string()).collect()).collect();
         let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        // A table of one column is a list of lines, not a table.
-        if width > 1 {
+        // A table of one column is a list of lines, not a table. That counts the columns words are
+        // in, not the tabs: plain text from OneNote can end every line in a tab (#846), and lines
+        // indented alike start with one, and neither makes a second column.
+        let filled = (0..width).filter(|&c| rows.iter().any(|r| r.get(c).is_some_and(|cell| !cell.is_empty()))).count();
+        if filled > 1 {
             let rows: Vec<Vec<String>> = rows
                 .into_iter()
                 .map(|mut r| {
@@ -3911,6 +4008,7 @@ pub fn pasted(text: &str) -> Pasted {
                 .collect();
             return Pasted::Table(rows);
         }
+        return Pasted::Paragraphs(lines.iter().map(|l| l.trim_matches('\t').to_string()).collect());
     }
     Pasted::Paragraphs(lines)
 }
@@ -3977,8 +4075,12 @@ pub fn pasted_blocks(p: Pasted) -> Vec<Block> {
     match p {
         Pasted::Inline => Vec::new(),
         // The same path an HTML page takes when it is opened, so a pasted table keeps its
-        // cells and a pasted sentence keeps its bold and its links.
-        Pasted::Markup(html) => notecraft_formats::markdown::parse(&notecraft_formats::html::to_markdown(&html)),
+        // cells and a pasted sentence keeps its bold and its links. Other programs' HTML is
+        // cleaned first: browsers, Word and OneNote write emphasis, sizes, colours and lists
+        // as inline styles that the page reader does not take as they are.
+        Pasted::Markup(html) => {
+            notecraft_formats::markdown::parse(&notecraft_formats::html::to_markdown(&notecraft_formats::pasted_html::clean(&html)))
+        }
         Pasted::Paragraphs(lines) => lines.into_iter().map(|l| Block::Paragraph(parse_inline(&l), Vec::new())).collect(),
         Pasted::Table(mut rows) => {
             if rows.is_empty() {
@@ -4016,6 +4118,66 @@ fn backspace_grapheme(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
 }
 
 // Selective override: TextEdit still handles selections, word deletion, IME and undo.
+/// How far one Tab indents a line of code (issue #898).
+const CODE_INDENT: usize = 4;
+
+/// Tab or Shift+Tab in a code block (issue #898), on `text` with the caret at char `primary` and
+/// the other end of the selection at `secondary`. Returns the new text and the new
+/// `(primary, secondary)`.
+///
+/// Tab with nothing selected puts spaces at the caret up to the next indent stop. Tab over a
+/// selection indents every line it touches; Shift+Tab takes up to one indent of spaces, or one
+/// tab, off the front of every line the selection or caret is on.
+fn code_tab(text: &str, primary: usize, secondary: usize, outdent: bool) -> (String, (usize, usize)) {
+    let chars: Vec<char> = text.chars().collect();
+    let (primary, secondary) = (primary.min(chars.len()), secondary.min(chars.len()));
+    let line_start = |at: usize| chars[..at].iter().rposition(|c| *c == '\n').map_or(0, |n| n + 1);
+    if !outdent && primary == secondary {
+        let column = primary - line_start(primary);
+        let pad = CODE_INDENT - column % CODE_INDENT;
+        let mut out: String = chars[..primary].iter().collect();
+        out.extend(std::iter::repeat_n(' ', pad));
+        out.extend(&chars[primary..]);
+        return (out, (primary + pad, primary + pad));
+    }
+    let (lo, hi) = (primary.min(secondary), primary.max(secondary));
+    // A selection that ends at the very start of a line does not take that line with it.
+    let last = if hi > lo && hi > 0 && chars[hi - 1] == '\n' { hi - 1 } else { hi };
+    let mut starts = vec![line_start(lo)];
+    starts.extend((starts[0]..last).filter(|n| chars[*n] == '\n').map(|n| n + 1));
+    // Each line's change, by where it starts in the text as it was: the lines are changed from
+    // the last back, so an earlier line's start still stands where it stood.
+    let mut out = chars.clone();
+    let mut changes: Vec<(usize, usize)> = Vec::new();
+    for &start in starts.iter().rev() {
+        if outdent {
+            let take = if out.get(start) == Some(&'\t') { 1 } else { out[start..].iter().take(CODE_INDENT).take_while(|c| **c == ' ').count() };
+            out.drain(start..start + take);
+            changes.push((start, take));
+        } else {
+            out.splice(start..start, std::iter::repeat_n(' ', CODE_INDENT));
+            changes.push((start, CODE_INDENT));
+        }
+    }
+    // Indenting moves a position on by every indent put at or before it. Outdenting moves it
+    // back by every indent taken from before it, and one inside an indent taken away lands at
+    // its line's start.
+    let moved = |at: usize| {
+        changes.iter().fold(at, |new, &(start, by)| {
+            if !outdent {
+                if start <= at { new + by } else { new }
+            } else if start + by <= at {
+                new - by
+            } else if start < at {
+                new - (at - start)
+            } else {
+                new
+            }
+        })
+    };
+    (out.into_iter().collect(), (moved(primary), moved(secondary)))
+}
+
 struct GraphemeBuffer<'a>(&'a mut String);
 
 impl egui::TextBuffer for GraphemeBuffer<'_> {
@@ -4063,10 +4225,19 @@ pub struct Wrote {
 /// a click asks parley which character is under the pointer, and the arrow keys step the
 /// way the eye moves, not the way the bytes run. `page` is the page's direction, which the
 /// line reads in when it has no mark of its own, the same as when it is not being written in.
-pub fn write_rtl(ui: &mut Ui, c: &mut Caret, size: f32, t: &Tokens, id: egui::Id, page: Option<notecraft_model::Dir>) -> Wrote {
+/// `colour` is the colour the finished block's words are drawn in ([`finished_colour`]).
+pub fn write_rtl(
+    ui: &mut Ui,
+    c: &mut Caret,
+    size: f32,
+    colour: egui::Color32,
+    t: &Tokens,
+    id: egui::Id,
+    page: Option<notecraft_model::Dir>,
+) -> Wrote {
     let width = ui.available_width().max(32.0);
     let inline = c.inline.clone().unwrap_or_default();
-    let job = preview::edit_job(ui, inline.spans(), size, t.text, t, page, width);
+    let job = preview::edit_job(ui, inline.spans(), size, colour, t, page, width);
     let pieces = job.sections.into_iter().map(|section| (section.byte_range.start.0..section.byte_range.end.0, section.format)).collect::<Vec<_>>();
     let (drawn, used) = crate::bidi::runs(ui, &c.text, &pieces, size, width, page);
     // The block's own id, the same one the egui text box uses for a line without
@@ -4729,7 +4900,7 @@ pub(crate) fn mixed_text_char_under(
         let byte = crate::bidi::hit(&text, offset, size, width, page);
         text.get(..byte).unwrap_or(&text).chars().count()
     } else {
-        let colour = if strong { t.strong } else { t.text };
+        let colour = if strong { t.strong } else { ui.style().visuals.text_color() };
         let mut job = preview::job(ui, &visible, size, colour, t, page);
         job.wrap.max_width = width;
         pagetext::floor_lines(ui.ctx(), &mut job, crate::bidi::current_floor());
@@ -4960,8 +5131,66 @@ pub fn round_trips(format: notecraft_model::PageFormat, body: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::code_tab;
+
+    /// Issue #898: Tab and Shift+Tab in a code block, on the text alone.
+    #[test]
+    fn code_tab_indents_to_the_next_stop_and_outdents_the_lines_selected() {
+        // Tab at a caret pads to the next stop of four, from wherever on the line it is.
+        assert_eq!(code_tab("ab", 0, 0, false), ("    ab".to_string(), (4, 4)));
+        assert_eq!(code_tab("ab", 2, 2, false), ("ab  ".to_string(), (4, 4)));
+        assert_eq!(code_tab("x\nab", 4, 4, false), ("x\nab  ".to_string(), (6, 6)));
+        // Over a selection every line it touches is indented, and the selection follows.
+        let (text, sel) = code_tab("a\nb\nc", 0, 3, false);
+        assert_eq!(text, "    a\n    b\nc");
+        assert_eq!(sel, (4, 11));
+        // A selection ending at the start of a line leaves that line alone.
+        assert_eq!(code_tab("a\nb\n", 0, 2, false).0, "    a\nb\n");
+        // Shift+Tab takes up to one indent, or one tab, off each line the selection is on.
+        assert_eq!(code_tab("      a\n\tb\n  c", 0, 13, true).0, "  a\nb\nc");
+        // With only a caret, Shift+Tab outdents its own line; the caret keeps its place in the
+        // words and lands at the line's start if it was inside the indent taken away.
+        assert_eq!(code_tab("x\n    abc", 8, 8, true), ("x\nabc".to_string(), (4, 4)));
+        assert_eq!(code_tab("x\n    abc", 4, 4, true), ("x\nabc".to_string(), (2, 2)));
+        // A line with no indent stays as it is.
+        assert_eq!(code_tab("abc", 1, 1, true), ("abc".to_string(), (1, 1)));
+    }
+
+    /// Where the stamp was drawn is read once per frame while the file watcher may be asking for
+    /// a repaint from its own thread; reading the context inside another read of it froze the
+    /// window when the two met.
+    #[test]
+    fn the_stamp_place_never_waits_on_a_repaint_from_another_thread() {
+        let ctx = egui::Context::default();
+        crate::testing_context::under_repaint_storm(&ctx, std::time::Duration::from_secs(2), |ctx| {
+            assert_eq!(super::stamp_place(ctx), None);
+        });
+    }
+
     /// A composing keyboard sends a word as a commit once it is final (Android's soft keyboard,
     /// a desktop input method). In a right-to-left paragraph the word goes in once, at the caret.
+    /// Issue #846: the editor writes each kind of block in the colour it is finished in.
+    #[test]
+    fn a_block_is_written_in_the_colour_it_is_finished_in() {
+        let tokens = crate::theme::Theme::DEFAULT.tokens();
+        let paragraph = |text: &str| Block::Paragraph(super::parse_inline(text), Vec::new());
+        let blocks = vec![
+            paragraph("Thursday, 10 December 2026, 16:55"),
+            Block::Heading { level: 2, spans: super::parse_inline("Goals"), emoji: Vec::new() },
+            paragraph("Ship it"),
+            Block::Quote(super::parse_inline("Quality is not negotiable."), Vec::new()),
+        ];
+        let ctx = egui::Context::default();
+        let mut seen = Vec::new();
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            seen = (0..blocks.len()).map(|i| super::finished_colour(ui, &blocks, i, &tokens)).collect();
+            seen.push(ui.style().visuals.text_color());
+        });
+        frame.textures_delta.clear();
+        let text = seen.pop().expect("egui's text colour");
+        assert_eq!(seen, vec![tokens.muted, tokens.strong, text, tokens.muted], "stamp, heading, paragraph, quote");
+    }
+
     #[test]
     fn a_composing_keyboards_commit_types_into_a_right_to_left_paragraph() {
         let ctx = egui::Context::default();
@@ -4988,7 +5217,7 @@ mod tests {
             let input = egui::RawInput { events, ..Default::default() };
             let mut frame = ctx.run_ui(input, |ui| {
                 crate::fonts::install_once(ui.ctx());
-                super::write_rtl(ui, &mut caret, 16.0, &tokens, id, None);
+                super::write_rtl(ui, &mut caret, 16.0, tokens.text, &tokens, id, None);
             });
             frame.textures_delta.clear();
         }
@@ -5532,6 +5761,22 @@ mod tests {
 
         // Windows line endings are the usual case and must not leave stray returns.
         assert_eq!(pasted("one\r\ntwo\r\n"), Pasted::Paragraphs(vec!["one".into(), "two".into()]));
+    }
+
+    /// Issue #846: lines copied from OneNote as plain text can each end in a tab. All their
+    /// words are in one column, so they are lines, not a table with an empty second column.
+    #[test]
+    fn lines_with_only_trailing_or_leading_tabs_are_paragraphs_not_a_table() {
+        let clip = "नमस्ते दुनिया\t\r\nHello world\t\r\nयह एक परीक्षण है and a test\t\r\n";
+        assert_eq!(pasted(clip), Pasted::Paragraphs(vec!["नमस्ते दुनिया".into(), "Hello world".into(), "यह एक परीक्षण है and a test".into()]));
+        let blocks = pasted_blocks(pasted(clip));
+        assert_eq!(blocks.len(), 3, "three paragraphs: {blocks:?}");
+        assert!(blocks.iter().all(|b| matches!(b, Block::Paragraph(..))), "no table: {blocks:?}");
+        // Every line pushed in by the same tab: still one column of words.
+        assert_eq!(pasted("\tone\n\ttwo\n"), Pasted::Paragraphs(vec!["one".into(), "two".into()]));
+        // Words in two columns are a table, even with only one filled cell to a row.
+        assert!(matches!(pasted("a\t\n\tb\n"), Pasted::Table(_)));
+        assert!(matches!(pasted("a\tb\nc\td\n"), Pasted::Table(_)));
     }
 
     #[test]

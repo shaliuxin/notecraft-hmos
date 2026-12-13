@@ -274,6 +274,8 @@
 @id	ui.copied	Kopierat
 @id	ui.copies_the_file_and_inserts_one_picture_for_each_printed_page	Kopierar filen och infogar en bild för varje utskriven sida.
 @id	ui.copy	Kopiera
+@id	ui.copy_the_code	Kopiera koden
+@id	ui.change_the_code_language	Ändra kodens språk
 @id	ui.copy_full_path	Kopiera fullständig sökväg
 @id	ui.copy_link_to_page	Kopiera länk till sida
 @id	ui.copy_the_selection	Kopiera markeringen
@@ -364,7 +366,7 @@
 @id	ui.expand	Visa
 @id	ui.expand_all	Visa alla
 @id	ui.expand_subpages	Visa undersidor
-@id	ui.export_creates_a_user_selected_zip_then_removes_the_66f2bf3400	Exporten skapar en ZIP-fil som du väljer och tar sedan bort den exporterade sessionsmappen.
+@id	ui.export_saves_a_zip_and_keeps_the_session_folder	Exporten sparar den aktuella sessionen som en ZIP-fil där du väljer. Sessionsmappen ligger kvar på disken tills du rensar telemetrin.
 @id	ui.export_current_session_zip	Exportera aktuell session som ZIP
 @id	ui.export_telemetry_zip	Exportera telemetri som ZIP
 @id	ui.eyedropper	Pipett
@@ -405,6 +407,8 @@
 @id	ui.green_2	grön
 @id	ui.grey	grå
 @id	ui.gridcraft_is_not_installed	GridCraft är inte installerat
+@id	ui.gridcraft_is_not_installed_adds_a_table	GridCraft är inte installerat: lägger till en tabell på sidan i stället
+@id	ui.gridcraft_is_not_installed_a_table_was_added_instead	GridCraft är inte installerat, så en tabell lades till i stället. Tabell > Konvertera till GridCraft lämnar över den när GridCraft är installerat.
 @id	ui.help	Hjälp
 @id	ui.hide	Dölj
 @id	ui.hide_everything_but_the_page	Dölj allt utom sidan
@@ -526,6 +530,7 @@
 @id	ui.move_left	Flytta åt vänster
 @id	ui.move_right	Flytta åt höger
 @id	ui.move_title_and_everything_inside_it_n_item_to_this_n_20c3146ea1	Vill du flytta "{title}" och allt den innehåller ({n} objekt) till anteckningsbokens papperskorg?|Vill du flytta "{title}" och allt den innehåller ({n} objekt) till anteckningsbokens papperskorg?
+@id	ui.move_the_picked_pages_to_this_notebooks_recycle_bin_pages_n	Flytta de valda sidorna, och allt i dem, till den här anteckningsbokens papperskorg? Sidor: {n}
 @id	ui.move_to_recycle_bin	Flytta till papperskorgen
 @id	ui.move_up	Flytta uppåt
 @id	ui.moved_moved_strokes_from_this_page_s_old_drawing_ont_11ecd930d5	Flyttade {moved} streck från sidans gamla ritning till själva sidan
@@ -548,6 +553,7 @@
 @id	ui.new_notebook_2	Ny anteckningsbok...
 @id	ui.new_page	Ny sida
 @id	ui.new_section_button	+ Nytt avsnitt
+@id	ui.new_page_button	+ Ny sida
 @id	ui.new_page_2	Ny sida...
 @id	ui.new_page_cmd_n	Ny sida (Cmd+N)
 @id	ui.new_page_ctrl_n	Ny sida (Ctrl+N)
@@ -619,6 +625,7 @@
 @id	ui.open_a_notebook	Öppna en anteckningsbok
 @id	ui.open_a_page_first	Öppna en sida först
 @id	ui.open_a_page_first_then_drop_files_onto_it	Öppna en sida först och släpp sedan filer på den.
+@id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	NoteCraft stängdes medan den senaste sidan visades, så den öppnades inte igen. Öppna den från dess avsnitt för att försöka igen.
 @id	ui.open_attachment	Öppna bifogad fil
 @id	ui.open_every_level	Öppna alla nivåer
 @id	ui.open_folder	Öppna mapp
@@ -784,6 +791,11 @@
 @id	ui.size_pt	{size} pt
 @id	ui.small	Liten
 @id	ui.small_squares	Små rutor
+@id	ui.small_dots	Små punkter
+@id	ui.medium_dots	Medelstora punkter
+@id	ui.large_dots	Stora punkter
+@id	ui.triangle_dots	Triangelpunkter
+@id	ui.dot_grids	Punktrutnät
 @id	ui.source	Källa
 @id	ui.split	Dela
 @id	ui.spreadsheet	Kalkylblad
@@ -1010,7 +1022,6 @@
 @id	ui.insert_space_how	Dra nedåt där du vill ha mer utrymme, eller uppåt för att ta bort utrymme. Esc lägger undan verktyget.
 @id	ui.pen_keys_typing	Skriva (Alt+0)
 @id	ui.pen_keys_picked	Penna {number} (Alt+{number})
-@id	ui.spreadsheet_gridcraft_is_not_installed	Kalkylblad: GridCraft är inte installerat
 @id	ui.redo_stroke	Gör om\nstreck
 @id	ui.put_back_the_stroke_undo_stroke_took_back	Lägg tillbaka strecket som Ångra streck tog bort
 @id	ui.version_and_updates	Version och uppdateringar
@@ -1823,6 +1834,8 @@
 @id	ui.fit_the_date_box_tip	En ny sidas datumruta är lika hög som sitt datum, precis som andra rutor, i stället för att rymma tjugo tomma rader. Klicka nedanför den för att starta en ny ruta.
 @id	ui.outline_new_boxes	Visa kanter på nya rutor
 @id	ui.outline_new_boxes_tip	Ett klick på papperet visar den nya rutans kanter och handtag direkt. Stäng av detta för att bara se markören tills du skriver något.
+@id	ui.show_note_containers	Visa anteckningsbehållare på sidor
+@id	ui.show_note_containers_tip	En ruta visar sina kanter och listen för att flytta den medan pekaren eller markören är i den. Stäng av detta för att bara se texten, som på papper.
 @id	ui.scratch_out_on	En överstrykning över pennanteckningar suddar nu ut dem.
 @id	ui.scratch_out_off	En överstrykning är nu en pennanteckning som alla andra.
 @id	ui.change_page_date	Ändra datum och tid…
@@ -2322,3 +2335,57 @@
 @id	ui.stored_in_name	Lagrad i {name}
 @id	ui.cloud_notebooks_info	En anteckningsbok i en molnmapp (OneDrive, Google Drive, Dropbox, kDrive, Nextcloud, ownCloud, iCloud Drive) synkroniseras av leverantörens app. NoteCraft självt laddar aldrig upp något.
 @id	ui.new_notebook_goes_in_folder	Anteckningsboken skapas i {folder}.
+@id	ui.send_to_notecraft	Skicka till NoteCraft
+@id	ui.print_to_notecraft	Skriv ut till NoteCraft
+@id	ui.always_ask_where_to_send	Fråga alltid vart det ska skickas
+@id	ui.to_current_page	Till aktuell sida
+@id	ui.to_new_page_in_current_section	Till en ny sida i aktuellt avsnitt
+@id	ui.print_to_notecraft_section_missing	Avsnittet som valts för utskrifter finns inte längre. NoteCraft frågar vart varje utskrift ska skickas.
+@id	ui.print_to_notecraft_unavailable	Utskrift till NoteCraft är inte tillgängligt på den här enheten.
+@id	ui.print_to_notecraft_folder	Dokument som skrivs ut till den här mappen hamnar i NoteCraft: {folder}
+@id	ui.open_the_print_folder	Öppna utskriftsmappen
+@id	ui.print_to_notecraft_hint	Du kan också skriva ut till PDF i valfritt program och spara PDF-filen i den här mappen.
+@id	ui.print_to_notecraft_saved	Sparat vart utskrifter som skickas till NoteCraft hamnar.
+@id	ui.select_location_in_notecraft	Välj plats i NoteCraft
+@id	ui.pick_a_location_in_notecraft_for	Välj en plats i NoteCraft för {title}:
+@id	ui.search_for_section_or_page_titles	Sök efter avsnitts- eller sidrubriker
+@id	ui.location_title_in_place	{title} i {place}
+@id	ui.print_sent_to_notecraft	{title} skickades till NoteCraft: {count} utskrivna sidor.
+@id	ui.print_not_sent_to_notecraft	Det gick inte att skicka {title} till NoteCraft: {error}. Dokumentet finns kvar i {folder}.
+@id	ui.print_to_notecraft_cancelled	{title} skickades inte till NoteCraft.
+@id	ui.printer_looking	Letar efter skrivaren Send to NoteCraft...
+@id	ui.printer_installed	Skrivaren Send to NoteCraft är installerad. Skriv ut till den från valfritt program.
+@id	ui.printer_missing	Skrivaren Send to NoteCraft är inte installerad.
+@id	ui.printer_installed_mac	Send to NoteCraft finns i PDF-menyn i utskriftsdialogen i alla program.
+@id	ui.printer_missing_mac	Send to NoteCraft finns inte i PDF-menyn i utskriftsdialogen.
+@id	ui.printer_working	Ställer in Send to NoteCraft...
+@id	ui.printer_failed	Send to NoteCraft kunde inte ställas in: {error}
+@id	ui.add_the_printer	Lägg till skrivaren Send to NoteCraft
+@id	ui.remove_the_printer	Ta bort skrivaren Send to NoteCraft
+@id	ui.add_to_the_pdf_menu	Lägg till Send to NoteCraft i PDF-menyn
+@id	ui.remove_from_the_pdf_menu	Ta bort Send to NoteCraft från PDF-menyn
+@id	ui.printer_hint_windows	Att lägga till eller ta bort skrivaren kräver administratörsbehörighet. När något skrivs ut till den startar NoteCraft om det inte körs.
+@id	ui.printer_hint_mac	Att välja den i PDF-menyn öppnar NoteCraft om det inte körs.
+@id	ui.printer_hint_linux	Att lägga till eller ta bort skrivaren kräver administratörsbehörighet. Deb- och rpm-paketen lägger till den när de installeras. När något skrivs ut till den startar NoteCraft om det inte körs.
+@id	ui.printer_needs_permission	Administratörsbehörighet gavs inte.
+@id	ui.printer_added	Send to NoteCraft är klar. Skriv ut till den från valfritt program.
+@id	ui.printer_removed	Send to NoteCraft togs bort.
+@id	ui.options_general	Allmänt
+@id	ui.options_pages	Sidor
+@id	ui.options_pen_and_input	Penna och inmatning
+@id	ui.options_notebooks	Anteckningsböcker
+@id	ui.options_updates	Uppdateringar
+@id	ui.options_privacy	Integritet och diagnostik
+@id	ui.options_reset	Återställ
+@id	ui.language_and_region	Språk och region
+@id	ui.display	Visning
+@id	ui.ribbon	Menyfliksområde
+@id	ui.page_layout	Sidlayout
+@id	ui.options_new_pages	Nya sidor
+@id	ui.pen_and_touch	Penna och pekskärm
+@id	ui.switch_on	På
+@id	ui.switch_off	Av
+@id	ui.file_info	Information
+@id	ui.file_share	Dela
+@id	ui.file_export	Exportera
+@id	ui.file_about	Om

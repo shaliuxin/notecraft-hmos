@@ -79,6 +79,27 @@ internal storage once per app version (application data, like the desktop's `dem
 runs the same first-use wizard, which asks before copying the chosen edition into the notebooks
 folder (`android/src/welcome.rs`).
 
+## Send to NoteCraft printer
+
+The deb and rpm packages add a CUPS printer named Send to NoteCraft (issue #818). They install
+the backend `/usr/lib/cups/backend/notecraft` (mode 0700, so CUPS runs it as root), the script
+`/usr/lib/notecraft/notecraft-print-deliver` that the backend runs as the person who printed, the
+PPD `/usr/share/notecraft/cups/send-to-notecraft.ppd`, and the systemd user units
+`notecraft-print.path` and `notecraft-print.service` that start NoteCraft when a print arrives.
+`packaging/linux/cups/add-printer.sh` runs after install and `remove-printer.sh` before removal.
+The tar, AppImage and Flatpak builds add no printer: File > Options offers to add it through
+pkexec where that is possible. The Windows MSI and the macOS DMG add nothing; Options adds the
+printer for the person who asks. None of this has been tried on a real install yet.
+
+## Licence texts
+
+Every desktop package carries `NOTICE`, both NoteCraft licences, and a `licenses` folder with
+the PDF rendering notices and, under `licenses/fonts`, the licence text of each bundled font
+(the SIL Open Font License asks for its text to travel with each copy, issue #851). Windows MSI
+and portable ZIP put the folder next to NoteCraft, macOS in Contents/Resources (and beside the
+command-line tool), Linux and FreeBSD in share/doc/notecraft. `packaging/stage-licences.sh` fills
+it for macOS, Linux and FreeBSD; `packaging/windows/package.ps1` does the same for Windows.
+
 ## Offline transcription
 
 Desktop packages carry a CPU-only Whisper executable, the quantized multilingual base model
@@ -91,6 +112,14 @@ Packaging builds the recognizer with CMake 3.20 or later from a checksum-pinned 
 checks the model checksum, and runs a speech-recognition smoke test for native builds. The app
 finds these files in its own installation. It uses no network access for transcription. The
 browser and Android distributions do not carry this desktop payload.
+
+The same Linux, Windows and macOS packages build the app with its `voice` feature, so **Insert >
+Record Audio**, **Dictate** and **View > Live Captions** can open the microphone. A packaging run
+can pass `--no-voice` (`-NoVoice` on Windows) to omit it. Linux source and packaging builds need
+the ALSA development headers, `libasound2-dev` on Debian and Ubuntu. The deb, rpm and Arch
+packages declare the ALSA runtime, and the Flatpak bundle gets the PulseAudio socket. The tar
+and AppImage packages use the system's ALSA runtime. FreeBSD packaging and plain `cargo build`
+keep the feature off.
 
 ## Platform scope for 0.0.9 (owner, 2026-11-08)
 

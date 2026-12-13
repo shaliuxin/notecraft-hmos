@@ -4,6 +4,9 @@ tools/**/target/
 *.pdb
 **/*.rs.bk
 
+# Upgrade backups (pre-upgrade upstream tree snapshots, kept locally only)
+native/rust.bak-*/
+
 # HarmonyOS build output
 **/build/
 **/.cxx/

@@ -20,14 +20,19 @@
     wix extension add -g WixToolset.UI.wixext/5.0.2
     wix extension add -g WixToolset.Util.wixext/5.0.2
 
+  The app is built with the voice feature, so Insert > Record Audio and Dictate can open the
+  microphone. -NoVoice builds without it, as a plain cargo build does.
+
 .EXAMPLE
   pwsh packaging/windows/package.ps1
   pwsh packaging/windows/package.ps1 -SkipBuild
   pwsh packaging/windows/package.ps1 -ZipOnly      # no WiX needed
+  pwsh packaging/windows/package.ps1 -NoVoice      # no microphone support
 #>
 param(
   [switch] $SkipBuild,
-  [switch] $ZipOnly
+  [switch] $ZipOnly,
+  [switch] $NoVoice
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -65,7 +70,8 @@ if (-not $SkipBuild) {
   # proc-macros are unaffected.
   $flagVar = 'CARGO_TARGET_' + ($Target.ToUpper() -replace '-', '_') + '_RUSTFLAGS'
   [Environment]::SetEnvironmentVariable($flagVar, '-C target-feature=+crt-static')
-  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p notecraft -p notecraft-cli --target $Target }
+  $Features = if ($NoVoice) { @() } else { @('--features', 'notecraft/voice') }
+  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p notecraft -p notecraft-cli @Features --target $Target }
 }
 
 $Bin = Join-Path $TargetDir "$Target\release"
@@ -122,7 +128,7 @@ Invoke-Native 'stage bundled offline transcription' {
     if (-not (Test-Path $FormatRoot -PathType Container)) { throw "required $format demo format is missing: $FormatRoot" }
     if (-not (Test-Path (Join-Path $FormatRoot '_node.toml') -PathType Leaf)) { throw "required $format notebook metadata is missing" }
     $Languages = @(Get-ChildItem -Path $FormatRoot -Directory | Where-Object { $_.Name -match '^(1\d|2\d)-' })
-    if ($Languages.Count -ne 15) { throw "$format demo has $($Languages.Count) language folders, expected 15" }
+    if ($Languages.Count -ne 16) { throw "$format demo has $($Languages.Count) language folders, expected 16" }
   }
   $files = @(Get-ChildItem -Path $DemoSource -File -Recurse)
   if ($files.Count -eq 0) { throw "generated demo formats are empty: $DemoSource" }
@@ -142,7 +148,15 @@ Copy-Item (Join-Path $Root 'NOTICE'), (Join-Path $Root 'ATTRIBUTION.md'), (Join-
 $LicensesStage = Join-Path $Stage 'licenses'
 New-Item -ItemType Directory -Force -Path $LicensesStage | Out-Null
 Copy-Item (Join-Path $Root 'licenses\*') $LicensesStage
-foreach ($notice in 'NOTICE', 'ATTRIBUTION.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'licenses\PDF-RENDERING-NOTICES.txt') {
+# The bundled fonts' licences ask for their text to travel with every copy (#851), so they go
+# into licenses\fonts beside the other notices, not only into the source tree.
+$FontLicencesStage = Join-Path $LicensesStage 'fonts'
+New-Item -ItemType Directory -Force -Path $FontLicencesStage | Out-Null
+foreach ($pattern in 'assets\fonts\OFL-*.txt', 'assets\fonts\UFL-*.txt', 'assets\fonts\LICENSE-*.md', 'assets\fonts\katex\OFL-*.txt') {
+  Copy-Item (Join-Path $Root $pattern) $FontLicencesStage
+}
+Copy-Item (Join-Path $Root 'assets\dictionaries\pt_BR.LICENSE.txt') $LicensesStage
+foreach ($notice in 'NOTICE', 'ATTRIBUTION.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'licenses\PDF-RENDERING-NOTICES.txt', 'licenses\pt_BR.LICENSE.txt', 'licenses\fonts\OFL-NotoSans.txt', 'licenses\fonts\OFL-KaTeX.txt', 'licenses\fonts\UFL-Ubuntu.txt') {
   if (-not (Test-Path (Join-Path $Stage $notice))) { throw "notice missing from the package stage: $notice" }
 }
 

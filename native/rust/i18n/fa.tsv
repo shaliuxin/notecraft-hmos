@@ -274,6 +274,8 @@
 @id	ui.copied	کپی شد
 @id	ui.copies_the_file_and_inserts_one_picture_for_each_printed_page	فایل را کپی کرده و برای هر صفحه چاپ‌شده یک تصویر درج می‌کند.
 @id	ui.copy	کپی
+@id	ui.copy_the_code	کپی کد
+@id	ui.change_the_code_language	تغییر زبان کد
 @id	ui.copy_full_path	کپی مسیر کامل
 @id	ui.copy_link_to_page	کپی لینک به صفحه
 @id	ui.copy_the_selection	کپی انتخاب
@@ -516,7 +518,7 @@
 @id	ui.expand	باز کردن
 @id	ui.expand_all	باز کردن همه
 @id	ui.expand_subpages	باز کردن زیرصفحه‌ها
-@id	ui.export_creates_a_user_selected_zip_then_removes_the_66f2bf3400	خروجی یک ZIP انتخاب‌شده توسط کاربر ایجاد می‌کند، سپس پوشه جلسه صادر شده را حذف می‌کند.
+@id	ui.export_saves_a_zip_and_keeps_the_session_folder	خروجی، جلسه فعلی را به صورت ZIP در جایی که انتخاب می‌کنید ذخیره می‌کند. پوشه جلسه تا وقتی تله‌متری را پاک نکنید روی دیسک می‌ماند.
 @id	ui.export_current_session_zip	خروجی ZIP جلسه فعلی
 @id	ui.export_telemetry_zip	خروجی ZIP تلومیتری
 @id	ui.eyedropper	قطره‌چکان
@@ -557,6 +559,8 @@
 @id	ui.green_2	سبز
 @id	ui.grey	خاکستری
 @id	ui.gridcraft_is_not_installed	GridCraft نصب نشده است
+@id	ui.gridcraft_is_not_installed_adds_a_table	GridCraft نصب نیست: به‌جای آن یک جدول به صفحه اضافه می‌کند
+@id	ui.gridcraft_is_not_installed_a_table_was_added_instead	GridCraft نصب نیست، بنابراین به‌جای آن یک جدول اضافه شد. پس از نصب GridCraft، «جدول > تبدیل به GridCraft» آن را تحویل می‌دهد.
 @id	ui.help	راهنما
 @id	ui.hide	مخفی کردن
 @id	ui.hide_everything_but_the_page	همه چیز به جز صفحه را مخفی کنید
@@ -678,6 +682,7 @@
 @id	ui.move_left	حرکت به چپ
 @id	ui.move_right	حرکت به راست
 @id	ui.move_title_and_everything_inside_it_n_item_to_this_n_20c3146ea1	آیا می‌خواهید «{title}» و تمام محتویات آن (مورد {n}) را به سطل بازیافت این دفترچه منتقل کنید؟|آیا می‌خواهید «{title}» و تمام محتویات آن (موارد {n}) را به سطل بازیافت این دفترچه منتقل کنید؟
+@id	ui.move_the_picked_pages_to_this_notebooks_recycle_bin_pages_n	صفحه‌های انتخاب‌شده و همه محتوای آن‌ها به سطل بازیافت این دفترچه منتقل شوند؟ صفحه‌ها: {n}
 @id	ui.move_to_recycle_bin	انتقال به سطل بازیافت
 @id	ui.move_up	انتقال به بالا
 @id	ui.moved_moved_strokes_from_this_page_s_old_drawing_ont_11ecd930d5	لایه‌های {moved} از نقاشی قدیمی این صفحه به خود صفحه منتقل شدند
@@ -700,6 +705,7 @@
 @id	ui.new_notebook_2	دفترچه جدید...
 @id	ui.new_page	صفحه جدید
 @id	ui.new_section_button	+ بخش جدید
+@id	ui.new_page_button	+ صفحه جدید
 @id	ui.new_page_2	صفحه جدید...
 @id	ui.new_page_cmd_n	صفحه جدید (Cmd+N)
 @id	ui.new_page_ctrl_n	صفحه جدید (Ctrl+N)
@@ -771,6 +777,7 @@
 @id	ui.open_a_notebook	باز کردن یک دفترچه
 @id	ui.open_a_page_first	ابتدا یک صفحه را باز کنید
 @id	ui.open_a_page_first_then_drop_files_onto_it	ابتدا یک صفحه را باز کنید، سپس فایل‌ها را روی آن رها کنید.
+@id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	NoteCraft هنگام نمایش آخرین صفحه بسته شد، بنابراین دوباره باز نشد. برای امتحان دوباره، آن را از بخش خودش باز کنید.
 @id	ui.open_attachment	باز کردن پیوست
 @id	ui.open_every_level	باز کردن همه سطوح
 @id	ui.open_folder	باز کردن پوشه
@@ -936,6 +943,11 @@
 @id	ui.size_pt	{size} pt
 @id	ui.small	کوچک
 @id	ui.small_squares	مربع‌های کوچک
+@id	ui.small_dots	نقطه‌های کوچک
+@id	ui.medium_dots	نقطه‌های متوسط
+@id	ui.large_dots	نقطه‌های بزرگ
+@id	ui.triangle_dots	نقطه‌های مثلثی
+@id	ui.dot_grids	شبکه‌های نقطه‌ای
 @id	ui.source	منبع
 @id	ui.split	تقسیم
 @id	ui.spreadsheet	صفحه‌گسترده
@@ -1569,6 +1581,8 @@
 @id	ui.fit_the_date_box_tip	کادر تاریخ صفحه جدید، مانند هر کادر دیگری، به اندازه تاریخ آن بلند است، نه اینکه بیست خط خالی داشته باشد. برای شروع کادر دیگری، زیر آن کلیک کنید.
 @id	ui.outline_new_boxes	نمایش لبه کادرهای جدید
 @id	ui.outline_new_boxes_tip	کلیک روی کاغذ بلافاصله لبه‌ها و دستگیره کادر جدید را نشان می‌دهد. برای دیدن فقط نشانگر تا زمانی که چیزی بنویسید، این گزینه را خاموش کنید.
+@id	ui.show_note_containers	نمایش ظرف‌های یادداشت در صفحه‌ها
+@id	ui.show_note_containers_tip	تا وقتی نشانگر یا مکان‌نما داخل کادر است، لبه‌ها و نوار جابه‌جایی آن نمایش داده می‌شود. این گزینه را خاموش کنید تا فقط نوشته‌ها مانند روی کاغذ دیده شوند.
 @id	ui.scratch_out_on	خط‌خطی روی جوهر اکنون آن را پاک می‌کند.
 @id	ui.scratch_out_off	خط‌خطی اکنون مانند هر جوهر دیگری است.
 @id	ui.change_page_date	تغییر تاریخ و زمان…
@@ -1883,7 +1897,6 @@
 @id	ui.insert_space_how	هر جا فضای بیشتری می‌خواهید به پایین بکشید، یا برای برداشتن فضا به بالا. Esc ابزار را کنار می‌گذارد.
 @id	ui.pen_keys_typing	تایپ (Alt+0)
 @id	ui.pen_keys_picked	قلم {number} (Alt+{number})
-@id	ui.spreadsheet_gridcraft_is_not_installed	صفحه‌گسترده: GridCraft نصب نشده است
 @id	ui.redo_stroke	انجام دوباره\nخط
 @id	ui.put_back_the_stroke_undo_stroke_took_back	بازگرداندن خطی که «واگردانی خط» برداشته بود
 @id	ui.version_and_updates	نسخه و به‌روزرسانی‌ها
@@ -2322,3 +2335,57 @@
 @id	ui.stored_in_name	ذخیره‌شده در {name}
 @id	ui.cloud_notebooks_info	دفترچه‌ای که در یک پوشه ابری (OneDrive، Google Drive، Dropbox، kDrive، Nextcloud، ownCloud، iCloud Drive) باشد با برنامه همان ارائه‌دهنده همگام‌سازی می‌شود. خود NoteCraft هرگز چیزی آپلود نمی‌کند.
 @id	ui.new_notebook_goes_in_folder	دفترچه در {folder} ساخته می‌شود.
+@id	ui.send_to_notecraft	ارسال به NoteCraft
+@id	ui.print_to_notecraft	چاپ در NoteCraft
+@id	ui.always_ask_where_to_send	همیشه بپرس کجا ارسال شود
+@id	ui.to_current_page	به صفحهٔ فعلی
+@id	ui.to_new_page_in_current_section	به صفحهٔ جدید در بخش فعلی
+@id	ui.print_to_notecraft_section_missing	بخشی که برای چاپ‌ها انتخاب شده بود دیگر وجود ندارد. NoteCraft برای هر چاپ می‌پرسد کجا ارسال شود.
+@id	ui.print_to_notecraft_unavailable	چاپ در NoteCraft در این دستگاه در دسترس نیست.
+@id	ui.print_to_notecraft_folder	سندهایی که در این پوشه چاپ می‌شوند به NoteCraft می‌روند: {folder}
+@id	ui.open_the_print_folder	باز کردن پوشهٔ چاپ
+@id	ui.print_to_notecraft_hint	همچنین می‌توانید در هر برنامه‌ای به PDF چاپ کنید و PDF را در این پوشه ذخیره کنید.
+@id	ui.print_to_notecraft_saved	مقصد چاپ‌هایی که به NoteCraft ارسال می‌شوند ذخیره شد.
+@id	ui.select_location_in_notecraft	انتخاب مکان در NoteCraft
+@id	ui.pick_a_location_in_notecraft_for	مکانی در NoteCraft برای {title} انتخاب کنید:
+@id	ui.search_for_section_or_page_titles	جستجوی عنوان بخش یا صفحه
+@id	ui.location_title_in_place	{title} در {place}
+@id	ui.print_sent_to_notecraft	{title} به NoteCraft ارسال شد: {count} صفحهٔ چاپی.
+@id	ui.print_not_sent_to_notecraft	ارسال {title} به NoteCraft ممکن نشد: {error}. سند در {folder} نگه داشته شده است.
+@id	ui.print_to_notecraft_cancelled	{title} به NoteCraft ارسال نشد.
+@id	ui.printer_looking	در حال جستجوی چاپگر Send to NoteCraft...
+@id	ui.printer_installed	چاپگر Send to NoteCraft نصب است. از هر برنامه‌ای روی آن چاپ کنید.
+@id	ui.printer_missing	چاپگر Send to NoteCraft نصب نیست.
+@id	ui.printer_installed_mac	Send to NoteCraft در منوی PDF پنجرهٔ چاپ همهٔ برنامه‌ها هست.
+@id	ui.printer_missing_mac	Send to NoteCraft در منوی PDF پنجرهٔ چاپ نیست.
+@id	ui.printer_working	در حال راه‌اندازی Send to NoteCraft...
+@id	ui.printer_failed	راه‌اندازی Send to NoteCraft ممکن نشد: {error}
+@id	ui.add_the_printer	افزودن چاپگر Send to NoteCraft
+@id	ui.remove_the_printer	حذف چاپگر Send to NoteCraft
+@id	ui.add_to_the_pdf_menu	افزودن Send to NoteCraft به منوی PDF
+@id	ui.remove_from_the_pdf_menu	حذف Send to NoteCraft از منوی PDF
+@id	ui.printer_hint_windows	افزودن یا حذف چاپگر اجازهٔ مدیر را می‌خواهد. وقتی چیزی روی آن چاپ شود، NoteCraft اگر باز نباشد اجرا می‌شود.
+@id	ui.printer_hint_mac	انتخاب آن در منوی PDF، اگر NoteCraft باز نباشد آن را باز می‌کند.
+@id	ui.printer_hint_linux	افزودن یا حذف چاپگر اجازهٔ مدیر را می‌خواهد. بسته‌های deb و rpm هنگام نصب آن را اضافه می‌کنند. وقتی چیزی روی آن چاپ شود، NoteCraft اگر باز نباشد اجرا می‌شود.
+@id	ui.printer_needs_permission	اجازهٔ مدیر داده نشد.
+@id	ui.printer_added	Send to NoteCraft آماده است. از هر برنامه‌ای روی آن چاپ کنید.
+@id	ui.printer_removed	Send to NoteCraft حذف شد.
+@id	ui.options_general	عمومی
+@id	ui.options_pages	صفحه‌ها
+@id	ui.options_pen_and_input	قلم و ورودی
+@id	ui.options_notebooks	دفترچه‌ها
+@id	ui.options_updates	به‌روزرسانی‌ها
+@id	ui.options_privacy	حریم خصوصی و عیب‌یابی
+@id	ui.options_reset	بازنشانی
+@id	ui.language_and_region	زبان و منطقه
+@id	ui.display	نمایش
+@id	ui.ribbon	روبان
+@id	ui.page_layout	طرح‌بندی صفحه
+@id	ui.options_new_pages	صفحه‌های جدید
+@id	ui.pen_and_touch	قلم و لمس
+@id	ui.switch_on	روشن
+@id	ui.switch_off	خاموش
+@id	ui.file_info	اطلاعات
+@id	ui.file_share	اشتراک‌گذاری
+@id	ui.file_export	صدور
+@id	ui.file_about	درباره

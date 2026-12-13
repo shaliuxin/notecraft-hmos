@@ -16,6 +16,9 @@ contents:
   - src: ${STAGE}/usr/bin/notecraft
     dst: /usr/bin/notecraft
     file_info: { mode: 0755 }
+  - src: ${STAGE}/usr/bin/notecraft-cli
+    dst: /usr/bin/notecraft-cli
+    file_info: { mode: 0755 }
   - src: ${STAGE}/usr/share/applications/com.alientechsoftware.notecraft.desktop
     dst: /usr/share/applications/com.alientechsoftware.notecraft.desktop
   - src: ${STAGE}/usr/share/metainfo/com.alientechsoftware.notecraft.metainfo.xml
@@ -30,18 +33,38 @@ contents:
     dst: /usr/share/icons/hicolor/256x256/apps/com.alientechsoftware.notecraft.png
   - src: ${STAGE}/usr/share/icons/hicolor/512x512/apps/com.alientechsoftware.notecraft.png
     dst: /usr/share/icons/hicolor/512x512/apps/com.alientechsoftware.notecraft.png
+  # Send to NoteCraft (issue #818): the printer's CUPS backend runs as root (mode 0700) and hands
+  # each print to the person who printed it.
+  - src: ${STAGE}/usr/lib/cups/backend/notecraft
+    dst: /usr/lib/cups/backend/notecraft
+    file_info: { mode: 0700 }
+  - src: ${STAGE}/usr/lib/notecraft/notecraft-print-deliver
+    dst: /usr/lib/notecraft/notecraft-print-deliver
+    file_info: { mode: 0755 }
+  - src: ${STAGE}/usr/share/notecraft/cups/send-to-notecraft.ppd
+    dst: /usr/share/notecraft/cups/send-to-notecraft.ppd
+  - src: ${STAGE}/usr/lib/systemd/user/notecraft-print.path
+    dst: /usr/lib/systemd/user/notecraft-print.path
+  - src: ${STAGE}/usr/lib/systemd/user/notecraft-print.service
+    dst: /usr/lib/systemd/user/notecraft-print.service
   - src: ${STAGE}/usr/share/doc/notecraft/LICENSE-MIT
     dst: /usr/share/doc/notecraft/LICENSE-MIT
   - src: ${STAGE}/usr/share/doc/notecraft/LICENSE-APACHE
     dst: /usr/share/doc/notecraft/LICENSE-APACHE
   - src: ${STAGE}/usr/share/doc/notecraft/NOTICE
     dst: /usr/share/doc/notecraft/NOTICE
+  - src: ${STAGE}/usr/share/doc/notecraft/licenses/
+    dst: /usr/share/doc/notecraft/licenses/
+    type: tree
   - src: ${STAGE}/usr/share/notecraft/demo/
     dst: /usr/share/notecraft/demo/
     type: tree
   - src: ${STAGE}/usr/share/notecraft/voice/
     dst: /usr/share/notecraft/voice/
     type: tree
+scripts:
+  postinstall: ${WORK}/scripts/add-printer.sh
+  preremove: ${WORK}/scripts/remove-printer.sh
 overrides:
   deb:
     depends:
@@ -50,6 +73,7 @@ overrides:
       - libstdc++6
       - libxkbcommon0
       - libxkbcommon-x11-0
+      - libasound2 | libasound2t64
       - libwayland-client0
       - libx11-6
       - libxcursor1
@@ -65,6 +89,7 @@ overrides:
       - libstdc++.so.6()(64bit)
       - libxkbcommon.so.0()(64bit)
       - libxkbcommon-x11.so.0()(64bit)
+      - alsa-lib
       - libwayland-client.so.0()(64bit)
       - libX11.so.6()(64bit)
       - libXcursor.so.1()(64bit)
@@ -75,6 +100,7 @@ overrides:
       - gcc-libs
       - libxkbcommon
       - libxkbcommon-x11
+      - alsa-lib
       - wayland
       - libx11
       - libxcursor

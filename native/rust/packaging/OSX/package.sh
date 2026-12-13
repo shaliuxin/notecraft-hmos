@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 # Build a NoteCraft.app, a separate notebook setup app, DMG and CLI archive on macOS.
-# Default: universal. Options: --arch aarch64|x86_64|universal, --out DIR, --no-build, --voice.
+# Default: universal. Options: --arch aarch64|x86_64|universal, --out DIR, --no-build, --no-voice.
 # CARGO_TARGET_DIR and DIST may override the build and distribution directories.
+#
+# The app is built with the voice feature, so Insert > Record Audio and Dictate can open the
+# microphone. --no-voice builds without it, as a plain cargo build does. --voice is accepted
+# for compatibility and does the same as the default.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ARCH=universal
 OUT="${DIST:-$ROOT/dist/macos}"
 BUILD=1
-VOICE_FEATURE=()
+VOICE_FEATURE=(--features notecraft/voice)
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --arch) [[ $# -ge 2 ]] || { echo "--arch needs a value" >&2; exit 2; }; ARCH="$2"; shift 2 ;;
     --out) [[ $# -ge 2 ]] || { echo "--out needs a value" >&2; exit 2; }; OUT="$2"; shift 2 ;;
     --no-build) BUILD=0; shift ;;
     --voice) VOICE_FEATURE=(--features notecraft/voice); shift ;;
-    -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+    --no-voice) VOICE_FEATURE=(); shift ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -93,7 +98,7 @@ for format in html cmgfm; do
     name="${folder##*/}"
     if [[ "$name" =~ ^(1[0-9]|2[0-9])-[a-z]{2}$ ]]; then languages=$((languages + 1)); fi
   done
-  [[ "$languages" = 15 ]] || { echo "$format demo has $languages language folders, expected 15" >&2; exit 1; }
+  [[ "$languages" = 16 ]] || { echo "$format demo has $languages language folders, expected 16" >&2; exit 1; }
 done
 
 # --no-build accepts only binaries recorded by a successful package build. The record
@@ -182,7 +187,7 @@ for file in LICENSE-MIT LICENSE-APACHE NOTICE; do
   install -m 644 "$ROOT/$file" "$APP/Contents/Resources/licenses/$file"
 done
 install -m 644 "$ROOT/ATTRIBUTION.md" "$APP/Contents/Resources/ATTRIBUTION.md"
-ditto "$ROOT/licenses" "$APP/Contents/Resources/licenses"
+bash "$ROOT/packaging/stage-licences.sh" "$ROOT" "$APP/Contents/Resources/licenses"
 
 identity="${APPLE_SIGNING_IDENTITY:-}"
 sign() {
@@ -227,7 +232,7 @@ for file in LICENSE-MIT LICENSE-APACHE NOTICE; do
   install -m 644 "$ROOT/$file" "$CLI_DIR/licenses/$file"
 done
 install -m 644 "$ROOT/ATTRIBUTION.md" "$CLI_DIR/ATTRIBUTION.md"
-ditto "$ROOT/licenses" "$CLI_DIR/licenses"
+bash "$ROOT/packaging/stage-licences.sh" "$ROOT" "$CLI_DIR/licenses"
 sign "$CLI_DIR/notecraft-cli"
 cli_hash="$(sha256 "$CLI_DIR/notecraft-cli")"
 printf '%s\n%s\n%s\n%s\n' "$VERSION" "$ARCH" "$cli_hash" "$build_source" > "$CLI_DIR/BuildProvenance.txt"

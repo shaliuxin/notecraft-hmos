@@ -146,6 +146,8 @@
 @id	ui.copied	已复制
 @id	ui.copies_the_file_and_inserts_one_picture_for_each_printed_page	复制文件并为每个打印页面插入一张图片。
 @id	ui.copy	复制
+@id	ui.copy_the_code	复制代码
+@id	ui.change_the_code_language	更改代码语言
 @id	ui.copy_full_path	复制完整路径
 @id	ui.copy_link_to_page	复制页面链接
 @id	ui.copy_the_selection	复制所选内容
@@ -235,7 +237,7 @@
 @id	ui.expand	展开
 @id	ui.expand_all	全部展开
 @id	ui.expand_subpages	展开子页面
-@id	ui.export_creates_a_user_selected_zip_then_removes_the_66f2bf3400	导出将创建用户选择的 ZIP 文件，然后删除导出的会话文件夹。
+@id	ui.export_saves_a_zip_and_keeps_the_session_folder	导出会把当前会话保存为 ZIP 文件，放在你选择的位置。会话文件夹会留在磁盘上，直到你清除遥测数据。
 @id	ui.export_current_session_zip	导出当前会话 ZIP
 @id	ui.export_telemetry_zip	导出遥测 ZIP
 @id	ui.eyedropper	吸管
@@ -271,6 +273,8 @@
 @id	ui.green_2	绿色
 @id	ui.grey	灰色
 @id	ui.gridcraft_is_not_installed	未安装 GridCraft
+@id	ui.gridcraft_is_not_installed_adds_a_table	未安装 GridCraft：改为在页面中添加表格
+@id	ui.gridcraft_is_not_installed_a_table_was_added_instead	未安装 GridCraft，因此改为添加了表格。安装 GridCraft 后，“表格 > 转换为 GridCraft”会将其移交。
 @id	ui.help	帮助
 @id	ui.hide	隐藏
 @id	ui.hide_everything_but_the_page	隐藏除页面外的所有内容
@@ -383,6 +387,7 @@
 @id	ui.move_left	向左移动
 @id	ui.move_right	向右移动
 @id	ui.move_title_and_everything_inside_it_n_item_to_this_n_20c3146ea1	将“{title}”及其内部所有内容（{n} 个项目）移至此笔记本的回收站？|将“{title}”及其内部所有内容（{n} 个项目）移至此笔记本的回收站？
+@id	ui.move_the_picked_pages_to_this_notebooks_recycle_bin_pages_n	要将所选页面及其中的全部内容移到此笔记本的回收站吗？页数：{n}
 @id	ui.move_to_recycle_bin	移至回收站
 @id	ui.move_up	上移
 @id	ui.moved_moved_strokes_from_this_page_s_old_drawing_ont_11ecd930d5	已将 {moved} 笔迹从本页的旧绘图移至页面本身
@@ -474,6 +479,7 @@
 @id	ui.open_a_notebook	打开笔记本
 @id	ui.open_a_page_first	请先打开一个页面
 @id	ui.open_a_page_first_then_drop_files_onto_it	请先打开一个页面，然后将文件拖放到该页面上。
+@id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	上次显示最后一页时 NoteCraft 关闭了，因此没有再次打开该页。要重试，请从它所在的分区打开。
 @id	ui.open_attachment	打开附件
 @id	ui.open_every_level	展开所有层级
 @id	ui.open_folder	打开文件夹
@@ -626,6 +632,11 @@
 @id	ui.size_pt	{size} pt
 @id	ui.small	小
 @id	ui.small_squares	小方格
+@id	ui.small_dots	小圆点
+@id	ui.medium_dots	中圆点
+@id	ui.large_dots	大圆点
+@id	ui.triangle_dots	三角形圆点
+@id	ui.dot_grids	点阵
 @id	ui.source	来源
 @id	ui.split	拆分
 @id	ui.spreadsheet	电子表格
@@ -999,6 +1010,7 @@
 @id	ui.making_a_printout_of_name	正在制作 {name} 的打印输出…
 @id	ui.making_a_printout_of_name_page_done_of_total	正在制作 {name} 的打印输出：第 {done} 页，共 {total} 页
 @id	ui.new_section_button	+ 新建章节
+@id	ui.new_page_button	+ 新建页面
 @id	ui.notebook_details	笔记本详细信息
 @id	ui.pressure_sensitivity_tip	笔对压力的灵敏程度：调高后，轻轻书写也能留下更多墨迹
 @id	ui.pressure_unavailable_tip_linux	此窗口尚未收到笔压数据。在 Linux 上，请在 Wayland 会话中使用支持压感的数位板。
@@ -1063,7 +1075,6 @@
 @id	ui.insert_space_how	在需要更多空间的位置向下拖动，或向上拖动以减少空间。按 Esc 放下此工具。
 @id	ui.pen_keys_typing	键入 (Alt+0)
 @id	ui.pen_keys_picked	笔 {number} (Alt+{number})
-@id	ui.spreadsheet_gridcraft_is_not_installed	电子表格：未安装 GridCraft
 @id	ui.redo_stroke	恢复\n笔画
 @id	ui.put_back_the_stroke_undo_stroke_took_back	恢复“撤销笔画”撤回的笔画
 @id	ui.version_and_updates	版本和更新
@@ -1849,6 +1860,8 @@
 @id	ui.fit_the_date_box_tip	新页面的日期框与其日期等高，与其他框一样，而不是容纳二十个空行。点击其下方可开始新的框。
 @id	ui.outline_new_boxes	显示新框的轮廓
 @id	ui.outline_new_boxes_tip	点击纸张时立即显示新框的边缘和手柄。关闭此选项后，在你书写之前只显示光标。
+@id	ui.show_note_containers	在页面上显示笔记容器
+@id	ui.show_note_containers_tip	指针或光标位于框中时，显示框的边缘和用于移动它的横条。关闭此选项后，只显示文字，就像在纸上一样。
 @id	ui.scratch_out_on	现在在墨迹上划除即可将其擦除。
 @id	ui.scratch_out_off	划除现在与其他墨迹一样。
 @id	ui.change_page_date	更改日期和时间…
@@ -2322,3 +2335,57 @@
 @id	ui.stored_in_name	存储在 {name}
 @id	ui.cloud_notebooks_info	云文件夹（OneDrive、Google Drive、Dropbox、kDrive、Nextcloud、ownCloud、iCloud Drive）中的笔记本由该服务商的应用同步。NoteCraft 本身从不上传任何内容。
 @id	ui.new_notebook_goes_in_folder	笔记本将创建在 {folder} 中。
+@id	ui.send_to_notecraft	发送到 NoteCraft
+@id	ui.print_to_notecraft	打印到 NoteCraft
+@id	ui.always_ask_where_to_send	始终询问发送位置
+@id	ui.to_current_page	到当前页
+@id	ui.to_new_page_in_current_section	到当前分区的新页
+@id	ui.print_to_notecraft_section_missing	为打印输出选择的分区已不存在。NoteCraft 会询问每份打印输出的发送位置。
+@id	ui.print_to_notecraft_unavailable	此设备不支持打印到 NoteCraft。
+@id	ui.print_to_notecraft_folder	打印到此文件夹的文档会进入 NoteCraft：{folder}
+@id	ui.open_the_print_folder	打开打印文件夹
+@id	ui.print_to_notecraft_hint	也可以在任意程序中打印为 PDF，并将 PDF 保存到此文件夹。
+@id	ui.print_to_notecraft_saved	已保存发送到 NoteCraft 的打印输出的位置。
+@id	ui.select_location_in_notecraft	在 NoteCraft 中选择位置
+@id	ui.pick_a_location_in_notecraft_for	为 {title} 选择 NoteCraft 中的位置：
+@id	ui.search_for_section_or_page_titles	搜索分区或页面标题
+@id	ui.location_title_in_place	{place} 中的 {title}
+@id	ui.print_sent_to_notecraft	已将 {title} 发送到 NoteCraft：打印了 {count} 页。
+@id	ui.print_not_sent_to_notecraft	无法将 {title} 发送到 NoteCraft：{error}。文档保存在 {folder}。
+@id	ui.print_to_notecraft_cancelled	{title} 未发送到 NoteCraft。
+@id	ui.printer_looking	正在查找 Send to NoteCraft 打印机...
+@id	ui.printer_installed	Send to NoteCraft 打印机已安装。可从任意程序打印到它。
+@id	ui.printer_missing	Send to NoteCraft 打印机未安装。
+@id	ui.printer_installed_mac	Send to NoteCraft 位于所有程序打印对话框的 PDF 菜单中。
+@id	ui.printer_missing_mac	Send to NoteCraft 不在打印对话框的 PDF 菜单中。
+@id	ui.printer_working	正在设置 Send to NoteCraft...
+@id	ui.printer_failed	无法设置 Send to NoteCraft：{error}
+@id	ui.add_the_printer	添加 Send to NoteCraft 打印机
+@id	ui.remove_the_printer	删除 Send to NoteCraft 打印机
+@id	ui.add_to_the_pdf_menu	将 Send to NoteCraft 添加到 PDF 菜单
+@id	ui.remove_from_the_pdf_menu	从 PDF 菜单删除 Send to NoteCraft
+@id	ui.printer_hint_windows	添加或删除打印机需要管理员权限。打印到它时，如果 NoteCraft 未运行，会自动启动。
+@id	ui.printer_hint_mac	在 PDF 菜单中选择它时，如果 NoteCraft 未运行，会将其打开。
+@id	ui.printer_hint_linux	添加或删除打印机需要管理员权限。deb 和 rpm 软件包在安装时会添加它。打印到它时，如果 NoteCraft 未运行，会自动启动。
+@id	ui.printer_needs_permission	未获得管理员权限。
+@id	ui.printer_added	Send to NoteCraft 已就绪。可从任意程序打印到它。
+@id	ui.printer_removed	已删除 Send to NoteCraft。
+@id	ui.options_general	常规
+@id	ui.options_pages	页面
+@id	ui.options_pen_and_input	笔和输入
+@id	ui.options_notebooks	笔记本
+@id	ui.options_updates	更新
+@id	ui.options_privacy	隐私和诊断
+@id	ui.options_reset	重置
+@id	ui.language_and_region	语言和区域
+@id	ui.display	显示
+@id	ui.ribbon	功能区
+@id	ui.page_layout	页面布局
+@id	ui.options_new_pages	新页面
+@id	ui.pen_and_touch	笔和触控
+@id	ui.switch_on	开
+@id	ui.switch_off	关
+@id	ui.file_info	信息
+@id	ui.file_share	共享
+@id	ui.file_export	导出
+@id	ui.file_about	关于

@@ -8,7 +8,8 @@
 //! Where the dictionaries come from, in this order:
 //! - on Windows, the Windows spell checker, for every language Windows has one for;
 //! - Hunspell dictionaries (`xx_YY.aff` with `xx_YY.dic`) in the person's own dictionaries
-//!   folder and in the places the system keeps them (see [`default_folders`]).
+//!   folder and in the places the system keeps them (see [`default_folders`]);
+//! - the built-in Brazilian Portuguese dictionary, when no other pt-BR checker was found.
 //!
 //! A language with no dictionary is reported as such ([`Status::NoDictionary`]); nothing is ever
 //! underlined by a checker that is not there. A language whose script is not written with spaces
@@ -79,6 +80,53 @@ pub fn words(text: &str, prose: &[(usize, usize)]) -> Vec<(usize, usize)> {
         out.push((start, end));
     }
     out
+}
+
+/// Portuguese clitics are part of the word Hunspell checks. Keep the existing
+/// tokenizer for every other language, but join the small hyphenated forms
+/// used by Brazilian Portuguese before sending them to the dictionary.
+fn pt_br_words(text: &str, prose: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let found = words(text, prose);
+    let chars: Vec<char> = text.chars().collect();
+    let mut joined: Vec<(usize, usize)> = Vec::with_capacity(found.len());
+    let mut joined_hyphen = false;
+    let mut prose_end = 0;
+    for (start, end) in found {
+        let next = &chars[start..end];
+        let clitic = matches!(
+            next,
+            ['m', 'e']
+                | ['t', 'e']
+                | ['s', 'e']
+                | ['o']
+                | ['a']
+                | ['o', 's']
+                | ['a', 's']
+                | ['l', 'h', 'e']
+                | ['l', 'h', 'e', 's']
+                | ['l', 'o']
+                | ['l', 'a']
+                | ['l', 'o', 's']
+                | ['l', 'a', 's']
+                | ['n', 'o', 's']
+                | ['v', 'o', 's']
+        );
+        if let Some(previous) = joined.last_mut()
+            && end <= prose_end
+            && chars[previous.1..start] == ['-']
+            && (clitic || joined_hyphen && matches!(next, ['á'] | ['á', 's']))
+        {
+            previous.1 = end;
+            joined_hyphen = true;
+        } else {
+            // Keep the furthest boundary among the prose ranges covering the start of this token.
+            // The entire joined range, including every hyphen, must fit inside one of them.
+            prose_end = prose.iter().filter(|&&(a, b)| a <= start && end <= b).map(|&(_, b)| b).max().unwrap_or(end);
+            joined_hyphen = false;
+            joined.push((start, end));
+        }
+    }
+    joined
 }
 
 /// The character ranges of the whitespace-separated pieces of `text` that are addresses: they
@@ -201,6 +249,9 @@ fn script_of_word(word: &str) -> Option<Script> {
 /// A language's name as the list shows it: `English (US)`. The tag itself for one not known
 /// here.
 pub fn display_name(tag: &str) -> String {
+    if tag.eq_ignore_ascii_case("pt-BR") || tag.eq_ignore_ascii_case("pt_BR") {
+        return "Português (Brasil)".to_string();
+    }
     let name = match primary(tag).to_ascii_lowercase().as_str() {
         "af" => "Afrikaans",
         "ar" => "Arabic",
@@ -281,6 +332,8 @@ pub enum Source {
     Native,
     /// A Hunspell dictionary: its `.aff` and `.dic`.
     Hunspell { aff: PathBuf, dic: PathBuf },
+    /// The bundled Brazilian Portuguese Hunspell dictionary.
+    BundledPtBr,
 }
 
 /// The dictionaries and thesauri found on this computer, by language.
@@ -311,7 +364,7 @@ impl Catalog {
                 catalog.add_spelling(tag, Source::Native);
             }
         }
-        catalog.with_folders(&default_folders(user))
+        catalog.with_folders(&default_folders(user)).with_bundled_spelling()
     }
 
     fn with_folders(mut self, folders: &[PathBuf]) -> Catalog {
@@ -320,6 +373,12 @@ impl Catalog {
         }
         self.spelling.sort_by(|a, b| a.0.cmp(&b.0));
         self.thesauri.sort_by(|a, b| a.0.cmp(&b.0));
+        self
+    }
+
+    fn with_bundled_spelling(mut self) -> Catalog {
+        self.add_spelling("pt-BR".to_string(), Source::BundledPtBr);
+        self.spelling.sort_by(|a, b| a.0.cmp(&b.0));
         self
     }
 
@@ -521,7 +580,14 @@ impl Proofer {
         let (tag, engine, native) = match (script, catalog.source(tag)) {
             (None, _) | (_, None) => (tag.to_string(), None, false),
             (Some(_), Some((found, Source::Native))) => (found.to_string(), native::engine(found), true),
-            (Some(_), Some((found, Source::Hunspell { aff, dic }))) => match Hunspell::open(aff, dic) {
+            (Some(_), Some((found, source))) => match match source {
+                Source::Hunspell { aff, dic } => Hunspell::open(aff, dic),
+                Source::BundledPtBr => Hunspell::from_texts(
+                    include_str!("../../../assets/dictionaries/pt_BR.aff"),
+                    include_str!("../../../assets/dictionaries/pt_BR.dic"),
+                ),
+                Source::Native => unreachable!("native checkers are handled above"),
+            } {
                 Ok(h) => (found.to_string(), Some(Box::new(h) as Box<dyn Engine>), false),
                 Err(e) => {
                     problem = Some(e);
@@ -600,11 +666,16 @@ impl Proofer {
             return (wrong, other);
         }
         let chars: Vec<char> = text.chars().collect();
-        for (a, b) in words(text, prose) {
+        let ranges = if self.tag.eq_ignore_ascii_case("pt-BR") { pt_br_words(text, prose) } else { words(text, prose) };
+        for (a, b) in ranges {
             let word: String = chars[a..b].iter().collect();
             if !self.in_script(&word) {
                 other += 1;
-            } else if !self.is_correct(&word) {
+            } else if !self.is_correct(&word)
+                && !(self.tag.eq_ignore_ascii_case("pt-BR")
+                    && word.contains('-')
+                    && word.split('-').all(|part| !part.is_empty() && self.is_correct(part)))
+            {
                 wrong.push((a, b));
             }
         }
@@ -696,7 +767,77 @@ mod tests {
         assert_eq!(tag_from_name("fr").as_deref(), Some("fr"));
         assert_eq!(tag_from_name("README"), None);
         assert_eq!(display_name("en-US"), "English (US)");
+        assert_eq!(display_name("pt-BR"), "Português (Brasil)");
         assert_eq!(display_name("xx-YY"), "xx-YY");
+    }
+
+    #[test]
+    fn the_bundled_brazilian_dictionary_checks_words_without_installing_files() {
+        let catalog = Catalog::default().with_bundled_spelling();
+        assert!(matches!(catalog.source("pt-BR"), Some(("pt-BR", Source::BundledPtBr))));
+        let (proofer, problem) = Proofer::open(&catalog, "pt-BR", Personal::default());
+        assert!(problem.is_none(), "{problem:?}");
+        assert!(matches!(proofer.status(), Status::Checking { native: false }));
+        assert!(proofer.is_correct("português"));
+        assert!(!proofer.is_correct("portugûes"));
+    }
+
+    #[test]
+    fn the_bundled_dictionary_checks_brazilian_clitics_as_whole_words() {
+        let catalog = Catalog::default().with_bundled_spelling();
+        let (proofer, problem) = Proofer::open(&catalog, "pt-BR", Personal::default());
+        assert!(problem.is_none(), "{problem:?}");
+        for word in ["vendidíssima", "vendidíssimas", "vendidíssimo", "vendidíssimos"] {
+            assert!(proofer.is_correct(word), "Portuguese participle superlative {word}");
+        }
+        assert!(!proofer.is_correct("vendidísmo"), "shortened suffix must not generate a misspelling");
+        let text = "amá-lo-á";
+        let (wrong, other) = proofer.misspelled(text, &[(0, text.chars().count())]);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(other, 0);
+        let text = "bem-te-vi dia-a-dia é-me";
+        let (wrong, other) = proofer.misspelled(text, &[(0, text.chars().count())]);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(other, 0);
+    }
+
+    #[test]
+    fn portuguese_clitics_join_only_within_a_single_prose_range() {
+        assert_eq!(pt_br_words("zzzz-me", &[(0, 4), (5, 7)]), [(0, 4), (5, 7)]);
+        assert_eq!(pt_br_words("amá-lo-á", &[(0, 8)]), [(0, 8)]);
+        assert_eq!(pt_br_words("amá-lo-á", &[(0, 6), (7, 8)]), [(0, 6), (7, 8)]);
+        assert_eq!(pt_br_words("amá-á", &[(0, 5)]), [(0, 3), (4, 5)]);
+
+        let long = format!("amá{}", "-me".repeat(10_000));
+        let end = long.chars().count();
+        assert_eq!(pt_br_words(&long, &[(0, end)]), [(0, end)]);
+    }
+
+    #[test]
+    fn the_bundled_dictionary_keeps_custom_dictionaries_in_control() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or_default();
+        let folder = std::env::temp_dir().join(format!("nc-proofing-pt-br-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&folder).expect("unique dictionary folder");
+        struct TempFolder(std::path::PathBuf);
+        impl Drop for TempFolder {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = TempFolder(folder.clone());
+        let nested = folder.join("vero-custom");
+        std::fs::create_dir_all(&nested).expect("dictionary folder");
+        let aff = nested.join("pt_BR.aff");
+        let dic = nested.join("pt_BR.dic");
+        std::fs::write(&aff, "SET UTF-8\n").expect("custom affix file");
+        let catalog = Catalog::scan(std::slice::from_ref(&folder)).with_bundled_spelling();
+        assert!(matches!(catalog.source("pt-BR"), Some(("pt-BR", Source::BundledPtBr))));
+        assert!(!dic.exists());
+        std::fs::write(&dic, "1\ncustomword\n").expect("custom word list");
+        let catalog = Catalog::scan(std::slice::from_ref(&folder)).with_bundled_spelling();
+        assert!(matches!(catalog.source("pt-BR"), Some(("pt-BR", Source::Hunspell { aff: a, dic: d })) if a == &aff && d == &dic));
+        assert!(!folder.join("pt_BR.aff").exists());
+        assert!(!folder.join("pt_BR.dic").exists());
     }
 
     #[test]
