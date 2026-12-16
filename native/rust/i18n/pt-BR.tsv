@@ -80,6 +80,8 @@
 @id	ui.backups	Backups
 @id	ui.backups_back_to_info	Voltar para Informações
 @id	ui.backups_explainer	Um backup é uma cópia de um caderno inteiro: suas páginas em qualquer um dos formatos, seus arquivos, tinta e versões salvas. Os backups vão para uma pasta que você escolhe, e os mais antigos são removidos quando há mais do que você mantém. Restaurar cria uma cópia ao lado das suas notas. Nunca sobrescreve as suas notas.
+@id	ui.backup_settings	Configurações de backup
+@id	ui.backups_in_this_folder	Backups nesta pasta
 @id	ui.backups_info_explainer	Mantenha cópias datadas dos seus cadernos em uma pasta que você escolher, e copie de volta páginas ou seções a partir delas.
 @id	ui.backups_not_in_the_browser	Os backups são feitos pelo aplicativo para desktop. No navegador, mantenha suas notas com Exportar.
 @id	ui.block_emoji_clear_search	Limpar
@@ -212,6 +214,7 @@
 @id	ui.browse_notebooks_in_folder_or_choose_another_folder	Procure cadernos em {folder} ou escolha outra pasta.
 @id	ui.brush_pen	Caneta pincel
 @id	ui.built_with	Criado com
+@id	ui.code_and_licence	Código e licença
 @id	ui.bullets	Marcadores
 @id	ui.cancel	Cancelar
 @id	ui.cancel_import	Cancelar importação
@@ -237,7 +240,9 @@
 @id	ui.choose_what_notecraft_records_locally_nothing_is_upl_fc372d68e8	Escolha o que o NoteCraft registra localmente. Nada é enviado automaticamente.
 @id	ui.chosen_for_this_page	escolhido para esta página
 @id	ui.circle	Círculo
-@id	ui.clear_all_local_telemetry_sessions_and_exported_tele_e4f5e2340d	Limpar toda a telemetria local, sessões e arquivos ZIP de telemetria exportados?
+@id	ui.missing_script_glyphs	Alguns caracteres podem não aparecer. Verifique o suporte das fontes para {scripts}.
+@id	ui.clear_telemetry_scope	Somente os arquivos desta pasta serão excluídos. Os arquivos ZIP salvos em outros locais serão mantidos.
+@id	ui.check_folder_access	Verifique o acesso a esta pasta e tente novamente.
 @id	ui.clear_formatting	Limpar formatação
 @id	ui.clear_formatting_2	Limpar formatação
 @id	ui.clear_telemetry	Limpar telemetria
@@ -275,6 +280,11 @@
 @id	ui.copies_the_file_and_inserts_one_picture_for_each_printed_page	Copia o arquivo e insere uma imagem para cada página impressa.
 @id	ui.copy	Copiar
 @id	ui.copy_the_code	Copiar o código
+@id	ui.change_language	Linguagem: {language}, alterar linguagem
+@id	ui.find_a_language	Encontrar uma linguagem
+@id	ui.other_language	Usar “{name}”
+@id	ui.line_numbers	Números de linha
+@id	ui.wrap_long_lines	Quebrar linhas longas
 @id	ui.change_the_code_language	Alterar a linguagem do código
 @id	ui.copy_full_path	Copiar caminho completo
 @id	ui.copy_link_to_page	Copiar link para a página
@@ -434,6 +444,16 @@
 @id	ui.import_file	Importar arquivo
 @id	ui.import_from_the_cloud	Importar da nuvem
 @id	ui.import_notebook_folder	Importar pasta de cadernos
+@id	ui.import_title	Importar
+@id	ui.import_notebook_folder_ellipsis	Importar pasta de cadernos…
+@id	ui.import_file_ellipsis	Importar arquivo…
+@id	ui.import_obsidian_vault	Importar cofre do Obsidian
+@id	ui.import_obsidian_vault_ellipsis	Importar cofre do Obsidian…
+@id	ui.choose_an_obsidian_vault_folder	Escolha uma pasta de cofre do Obsidian
+@id	ui.importing_obsidian_vault	Importando cofre do Obsidian
+@id	ui.reading_the_vault	Lendo o cofre…
+@id	ui.index_of_total_notes	{index} de {total} notas
+@id	ui.finding_notes	Procurando notas…
 @id	ui.important	Importante
 @id	ui.importing	Importando…
 @id	ui.importing_onenote	Importando OneNote
@@ -482,6 +502,11 @@
 @id	ui.leave_it	Deixar como está
 @id	ui.left_to_right	Da esquerda para a direita
 @id	ui.level	Nível:
+@id	ui.diagnostics_level_none	Nenhum
+@id	ui.diagnostics_level_usage	Uso
+@id	ui.diagnostics_level_warning	Aviso
+@id	ui.diagnostics_level_error	Erro
+@id	ui.diagnostics_level_debug	Depuração
 @id	ui.licence	Licença
 @id	ui.light	Claro
 @id	ui.light_or_dark_and_the_accent_colour	Claro ou escuro, e a cor de destaque
@@ -860,6 +885,8 @@
 @id	ui.the_whole_page_reads_right_to_left_arabic_hebrew	A página inteira é lida da direita para a esquerda (árabe, hebraico)
 @id	ui.the_window_drawn_on_the_gpu_the_icons_are_drawn_in_c_27f197a70f	A janela, desenhada na GPU. Os ícones são desenhados em código. O logotipo é a única imagem.
 @id	ui.theme	Tema
+@id	ui.theme_same_as_the_system	Igual ao sistema
+@id	ui.accent_colour	Cor de destaque
 @id	ui.theme_theme	Tema {theme}
 @id	ui.theme_theme_2	Tema: {theme}
 @id	ui.theme_theme_click_to_change_it	Tema {theme}. Clique para alterar.
@@ -963,8 +990,14 @@
 @id	ui.welcome_notebook_keep_mine	Manter a minha
 @id	ui.welcome_wizard_back	Voltar
 @id	ui.welcome_wizard_finish	Concluir
-@id	ui.welcome_wizard_done_title	Obrigado
-@id	ui.welcome_wizard_done_body	O NoteCraft está pronto para uso. Suas escolhas foram salvas. Esta configuração aparece novamente apenas se você redefinir as preferências.
+@id	ui.minimize	Minimizar
+@id	ui.welcome_wizard_done_title	Revise suas escolhas
+@id	ui.skip_setup	Fechar e pular a configuração
+@id	ui.heading_level	Título {level}
+@id	ui.active_session	Esta sessão
+@id	ui.notes_as_files	Notas em arquivos comuns, em pastas comuns.
+@id	ui.printed_images	As páginas impressas são imagens. Use Compartilhar e exportar para obter arquivos HTML ou Markdown pesquisáveis.
+@id	ui.next_launch	Próxima inicialização
 @id	ui.kept_in_this_tab	Mantido nesta aba
 @id	ui.session_only_storage_notice	Notas somente da sessão: as alterações desaparecem quando você recarrega ou fecha esta aba.
 @id	ui.session_storage_guard_failed	Não foi possível ativar um aviso ao fechar a aba. Copie suas notas antes de recarregar ou fechar esta aba.
@@ -1029,6 +1062,7 @@
 @id	ui.check_for_updates	Verificar atualizações
 @id	ui.check_for_updates_hint	Verifica no GitHub uma versão mais recente sempre que o NoteCraft inicia e quando você pressiona Verificar atualizações. Baixa e instala somente quando você pressiona Atualizar e Reiniciar.
 @id	ui.update_check_off_at_start	Não verificar atualizações na inicialização
+@id	ui.check_for_updates_when_notecraft_starts	Verificar atualizações ao iniciar o NoteCraft
 @id	ui.update_check_not_saved	A configuração de atualização não pôde ser salva: {error}
 @id	ui.open_the_releases_page	Abrir a página de versões
 @id	ui.update_checking	Procurando uma versão mais recente…
@@ -1187,6 +1221,7 @@
 @id	ui.portable_export_title	Exportação portátil e compartilhamento
 @id	ui.portable_export_explanation	Revise uma pasta de caderno portátil com o conteúdo selecionado, seus ativos e páginas locais vinculadas. A preparação nunca envia dados nem altera a origem.
 @id	ui.portable_share_fallback	O compartilhamento do sistema ainda não está integrado. Salve a exportação e depois compartilhe a pasta inteira com o aplicativo escolhido. Um caminho local não concede acesso remoto. Nenhuma conta é necessária.
+@id	ui.export_check_before_writing	Verificar antes de gravar
 @id	ui.portable_open_page	Abra uma página para escolher sua página, seção ou caderno.
 @id	ui.portable_original_formats	Formato: arquivos HTML / CMGFM originais, sem conversão. Isto é um instantâneo de exportação, não Salvar uma cópia nem Imprimir. Exportação para OneNote e PDF não é oferecida aqui.
 @id	ui.portable_download_destination	Destino: sua pasta de downloads do navegador. Os arquivos revisados serão empacotados como ZIP. Descompacte a pasta inteira antes de abri-la no NoteCraft.
@@ -1205,6 +1240,9 @@
 @id	ui.portable_saved	Exportação salva em {path}
 @id	ui.portable_no_snapshot	Revise a exportação antes de gravá-la.
 @id	ui.portable_send_hint	Revise uma cópia portátil desta página antes de compartilhá-la
+@id	ui.export_step_what	O que exportar
+@id	ui.export_step_where	Onde colocar
+@id	ui.export_step_review	Revisar e gravar
 @id	ui.ink_help_2	Ajuda de\ntinta
 @id	ui.ink_help_tip	Abrir a página do caderno de boas-vindas sobre caligrafia e desenho
 @id	ui.ink_help_missing	A ajuda de desenho está no caderno de boas-vindas, que não está aberto. Adicione-o novamente pelo aviso de primeiro uso ou abra sua pasta em Arquivo > Abrir.
@@ -1832,6 +1870,13 @@
 @id	ui.centre_the_page_tip	Em uma janela larga, a página fica no meio. Desative isto para começar perto da borda esquerda. Uma página com tamanho de papel permanece centralizada.
 @id	ui.fit_the_date_box	Ajustar a caixa de data
 @id	ui.fit_the_date_box_tip	A caixa de data de uma nova página tem a altura da sua data, como qualquer outra caixa, em vez de conter vinte linhas vazias. Clique abaixo dela para começar outra caixa.
+@id	ui.centre_the_page_desc	Manter a página no meio de uma janela larga.
+@id	ui.show_note_containers_desc	Mostrar as bordas de uma caixa enquanto você trabalha nela.
+@id	ui.outline_new_boxes_desc	Mostrar as bordas de uma nova caixa assim que você clicar no papel.
+@id	ui.fit_the_date_box_desc	A caixa de data de uma nova página tem só a altura da data.
+@id	ui.new_page_size_desc	Páginas existentes mantêm o próprio tamanho.
+@id	ui.auto_switch_desc	Tocar a página com a caneta a pega; digitar a guarda.
+@id	ui.scratch_out_desc	Rabisque de um lado para o outro sobre a tinta para apagá-la.
 @id	ui.outline_new_boxes	Contornar novas caixas
 @id	ui.outline_new_boxes_tip	Um clique no papel mostra as bordas e a alça da nova caixa de imediato. Desative isto para ver somente o cursor até escrever algo.
 @id	ui.show_note_containers	Mostrar contêineres de anotações nas páginas
@@ -2388,4 +2433,27 @@
 @id	ui.file_info	Informações
 @id	ui.file_share	Compartilhar
 @id	ui.file_export	Exportar
+@id	ui.file_share_and_export	Compartilhar e exportar
 @id	ui.file_about	Sobre
+@id	ui.pencil_case	Estojo
+@id	ui.pencil_case_tip	Abra seu próprio estojo de canetas, borrachas e comandos. Ele flutua sobre a página e continua visível na Exibição de página inteira.
+@id	ui.add_to_pencil_case	Adicionar ao estojo
+@id	ui.remove_from_pencil_case	Remover do estojo
+@id	ui.pencil_case_item	{item} (estojo)
+@id	ui.pencil_case_added	Adicionado ao estojo.
+@id	ui.pencil_case_has_it	Isso já está no estojo.
+@id	ui.pencil_case_full	O estojo está cheio. Remova algo primeiro.
+@id	ui.open_pencil_case	Abrir estojo
+@id	ui.fold_pencil_case	Recolher estojo
+@id	ui.move_pencil_case	Mover estojo
+@id	ui.hide_pencil_case	Guardar estojo
+@id	ui.pencil_case_empty	Clique com o botão direito em uma caneta ou comando e escolha Adicionar ao estojo.
+@id	ui.pencil_case_options	Opções do estojo
+@id	ui.pencil_case_fold_after_use	Recolher após escolher uma ferramenta
+@id	ui.customize_pencil_case	Personalizar estojo...
+@id	ui.customize_pencil_case_title	Personalizar estojo
+@id	ui.customize_pencil_case_about	Marque os comandos que devem ficar no estojo. Canetas e borrachas entram pelos próprios menus na guia Desenhar.
+@id	ribbon_custom.lasso	Seleção com laço
+@id	ribbon_custom.panning_hand	Mão de movimento
+@id	ribbon_custom.undo_stroke	Desfazer traço
+@id	ribbon_custom.redo_stroke	Refazer traço

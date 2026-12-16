@@ -28,7 +28,13 @@ fn run(app: AndroidApp) -> Result<(), String> {
     }
     let layout = storage::layout(app.internal_data_path().as_deref(), app.external_data_path().as_deref())
         .ok_or("Android reported no internal storage for the app")?;
-    log::info!("start: NoteCraft {} notebooks={} settings={}", env!("CARGO_PKG_VERSION"), layout.notebooks.display(), layout.settings.display());
+    log::info!(
+        "start: NoteCraft {} notebooks={} settings={} temp={}",
+        env!("CARGO_PKG_VERSION"),
+        layout.notebooks.display(),
+        layout.settings.display(),
+        std::env::temp_dir().display()
+    );
     let mut alerts: Vec<(&str, String)> = Vec::new();
 
     // The bundled Welcome notebook: unpacked into app storage once per version. A failure is
@@ -61,7 +67,13 @@ fn run(app: AndroidApp) -> Result<(), String> {
     };
 
     let window = app.clone();
-    let options = eframe::NativeOptions { android_app: Some(app), wgpu_options: graphics(), ..Default::default() };
+    // eframe calls App::save only when it has a storage file, so the suspend save needs one.
+    let options = eframe::NativeOptions {
+        android_app: Some(app),
+        wgpu_options: graphics(),
+        persistence_path: Some(layout.app_data.join("eframe-state.ron")),
+        ..Default::default()
+    };
     eframe::run_native(
         "NoteCraft",
         options,
@@ -81,7 +93,7 @@ fn run(app: AndroidApp) -> Result<(), String> {
                 app.alert(key, "NoteCraft", &message);
             }
             log::info!("window ready");
-            Ok(Box::new(Shell { app, focused: true, window, keyboard: Keyboard::default() }))
+            Ok(Box::new(Shell { app, focused: true, window, keyboard: Keyboard::default(), ctx: None }))
         }),
     )
     .map_err(|e| format!("the window failed: {e}"))
@@ -116,6 +128,8 @@ struct Shell {
     window: AndroidApp,
     /// The soft keyboard, through the Java activity's input view.
     keyboard: Keyboard,
+    /// The last egui context, so a suspend can run one logic pass without a frame.
+    ctx: Option<egui::Context>,
 }
 
 /// The soft keyboard's state between frames (issue #672).
@@ -133,7 +147,10 @@ impl Keyboard {
         use notecraft_ui_egui::softkeyboard::Request;
         match request {
             Some(Request::Show) => notecraft_ui_egui::java::set_keyboard(true),
-            Some(Request::Hide) => notecraft_ui_egui::java::set_keyboard(false),
+            Some(Request::Hide) => {
+                self.decoder.reset();
+                notecraft_ui_egui::java::set_keyboard(false);
+            }
             Some(Request::Restart) => {
                 self.decoder.reset();
                 notecraft_ui_egui::java::reset_keyboard();
@@ -172,7 +189,9 @@ impl eframe::App for Shell {
         // What the soft keyboard sent: committed text, composing text and keys, in order. A tap
         // moves the caret, so the keyboard starts afresh and what it was composing stays typed.
         // The keyboard's events go first: they were sent before this frame's touches.
-        if self.keyboard.tracker.shown()
+        // Java retires the connection before notifying NativeActivity. Drain it even
+        // when the preceding frame already asked to hide the keyboard.
+        if (self.keyboard.tracker.shown() || (self.focused && !raw_input.focused))
             && let Some(input) = notecraft_ui_egui::java::take_keyboard_input()
         {
             let typed = self.keyboard.decoder.events(&input);
@@ -203,16 +222,13 @@ impl eframe::App for Shell {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.ctx.is_none() {
+            self.ctx = Some(ctx.clone());
+        }
         // Android may stop the app at any time once it leaves the screen: losing the focus
         // writes the page now rather than when the autosave would.
         let focused = ctx.input(|i| i.focused);
         let leaving = self.focused && !focused;
-        if leaving {
-            // The page title is kept when it loses the caret. Taking the caret away before the
-            // window is drawn keeps a title typed just before leaving, which was lost when
-            // Android stopped the app in the background.
-            ctx.memory_mut(|m| m.stop_text_input());
-        }
         self.focused = focused;
         let keyboard_navigation = ctx.input(|input| {
             input.events.iter().any(|event| {
@@ -237,10 +253,7 @@ impl eframe::App for Shell {
                 )
             })
         });
-        self.app.show(ui);
-        if leaving {
-            self.app.save_page_now();
-        }
+        self.app.show_with_suspend(ui, leaving);
         // The page editor reads keys itself rather than through a TextEdit, so it asks for the
         // soft keyboard here while a block has the caret. A TextEdit asks on its own.
         if let Some(cursor) = self.app.keyboard_caret_rect() {
@@ -257,7 +270,7 @@ impl eframe::App for Shell {
         }
         // The soft keyboard follows what egui asked for, through the Java input view; a new text
         // box or block starts it afresh, once for each tap.
-        let wanted = ctx.output(|o| o.ime.is_some());
+        let wanted = focused && ctx.output(|o| o.ime.is_some());
         let focus = ctx.memory(|m| m.focused());
         let request = self.keyboard.tracker.frame(wanted, focus, keyboard_navigation);
         self.keyboard.ask(request);
@@ -274,7 +287,30 @@ impl eframe::App for Shell {
         });
     }
 
+    /// Android stops the app once it leaves the screen, and eframe calls this on the way out,
+    /// even when no frame draws after the focus is lost. Writes the page then, idempotently.
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        self.suspend_save();
+        log::info!("suspend: page saved");
+    }
+
     fn on_exit(&mut self) {
         self.app.save_page_now();
+    }
+}
+
+impl Shell {
+    /// Writes the page on suspend, including the last keyboard text. That text is still queued in
+    /// Java, and no frame will run before the window goes, so it is applied here: one logic pass
+    /// with no painting, then the save that `show_with_suspend(.., true)` makes at its end.
+    fn suspend_save(&mut self) {
+        let Some(ctx) = self.ctx.clone() else {
+            self.app.save_page_now();
+            return;
+        };
+        let typed = notecraft_ui_egui::java::take_keyboard_input().map(|input| self.keyboard.decoder.events(&input)).unwrap_or_default();
+        let raw = egui::RawInput { screen_rect: Some(ctx.content_rect()), events: typed, ..Default::default() };
+        let app = &mut self.app;
+        drop(ctx.run_ui(raw, |ui| app.show_with_suspend(ui, true)));
     }
 }

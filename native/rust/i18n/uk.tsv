@@ -80,6 +80,8 @@
 @id	ui.backups	Резервні копії
 @id	ui.backups_back_to_info	Назад до відомостей
 @id	ui.backups_explainer	Резервна копія — це копія всього блокнота: його сторінок в обох форматах, файлів, рукопису та збережених версій. Копії зберігаються в обраній вами папці, а найстаріші видаляються, коли їх стає більше, ніж ви дозволили. Відновлення створює копію поряд із вашими нотатками. Воно ніколи не перезаписує їх.
+@id	ui.backup_settings	Параметри резервного копіювання
+@id	ui.backups_in_this_folder	Резервні копії в цій теці
 @id	ui.backups_info_explainer	Зберігайте датовані копії своїх блокнотів в обраній папці та відновлюйте з них сторінки чи розділи.
 @id	ui.backups_not_in_the_browser	Резервні копії створює настільна програма. У браузері зберігайте нотатки за допомогою експорту.
 @id	ui.block_emoji_clear_search	Очистити
@@ -212,6 +214,7 @@
 @id	ui.browse_notebooks_in_folder_or_choose_another_folder	Перегляньте блокноти в {folder} або виберіть іншу папку.
 @id	ui.brush_pen	Пензель
 @id	ui.built_with	Створено за допомогою
+@id	ui.code_and_licence	Код і ліцензія
 @id	ui.bullets	Маркери
 @id	ui.cancel	Скасувати
 @id	ui.cancel_import	Скасувати імпорт
@@ -237,7 +240,9 @@
 @id	ui.choose_what_notecraft_records_locally_nothing_is_upl_fc372d68e8	Виберіть, що NoteCraft збирає локально. Нічого не надсилається автоматично.
 @id	ui.chosen_for_this_page	вибрано для цієї сторінки
 @id	ui.circle	Коло
-@id	ui.clear_all_local_telemetry_sessions_and_exported_tele_e4f5e2340d	Очистити всі локальні сеанси телеметрії та експортовані ZIP-файли телеметрії?
+@id	ui.missing_script_glyphs	Деякі символи можуть не відображатися. Перевірте підтримку шрифтами писемності {scripts}.
+@id	ui.clear_telemetry_scope	Буде видалено лише файли в цій папці. ZIP-файли, збережені в інших місцях, залишаться.
+@id	ui.check_folder_access	Перевірте доступ до цієї папки й повторіть спробу.
 @id	ui.clear_formatting	Очистити форматування
 @id	ui.clear_formatting_2	Очистити форматування
 @id	ui.clear_telemetry	Очистити телеметрію
@@ -275,6 +280,11 @@
 @id	ui.copies_the_file_and_inserts_one_picture_for_each_printed_page	Копіює файл і вставляє одне зображення для кожної надрукованої сторінки.
 @id	ui.copy	Копіювати
 @id	ui.copy_the_code	Копіювати код
+@id	ui.change_language	Мова: {language}, змінити мову
+@id	ui.find_a_language	Знайти мову
+@id	ui.other_language	Використати «{name}»
+@id	ui.line_numbers	Номери рядків
+@id	ui.wrap_long_lines	Переносити довгі рядки
 @id	ui.change_the_code_language	Змінити мову коду
 @id	ui.copy_full_path	Копіювати повний шлях
 @id	ui.copy_link_to_page	Копіювати посилання на сторінку
@@ -434,6 +444,16 @@
 @id	ui.import_file	Імпортувати файл
 @id	ui.import_from_the_cloud	Імпортувати з хмари
 @id	ui.import_notebook_folder	Імпортувати папку блокнота
+@id	ui.import_title	Імпорт
+@id	ui.import_notebook_folder_ellipsis	Імпортувати папку блокнота…
+@id	ui.import_file_ellipsis	Імпортувати файл…
+@id	ui.import_obsidian_vault	Імпортувати сховище Obsidian
+@id	ui.import_obsidian_vault_ellipsis	Імпортувати сховище Obsidian…
+@id	ui.choose_an_obsidian_vault_folder	Виберіть папку сховища Obsidian
+@id	ui.importing_obsidian_vault	Імпортування сховища Obsidian
+@id	ui.reading_the_vault	Читання сховища…
+@id	ui.index_of_total_notes	{index} з {total} нотаток
+@id	ui.finding_notes	Пошук нотаток…
 @id	ui.important	Важливо
 @id	ui.importing	Імпортування…
 @id	ui.importing_onenote	Імпортування OneNote
@@ -482,6 +502,11 @@
 @id	ui.leave_it	Залишити
 @id	ui.left_to_right	Зліва направо
 @id	ui.level	Рівень:
+@id	ui.diagnostics_level_none	Немає
+@id	ui.diagnostics_level_usage	Використання
+@id	ui.diagnostics_level_warning	Попередження
+@id	ui.diagnostics_level_error	Помилка
+@id	ui.diagnostics_level_debug	Налагодження
 @id	ui.licence	Ліцензія
 @id	ui.light	Світла
 @id	ui.light_or_dark_and_the_accent_colour	Світла чи темна тема й акцентний колір
@@ -860,6 +885,8 @@
 @id	ui.the_whole_page_reads_right_to_left_arabic_hebrew	Уся сторінка читається справа наліво (арабська, іврит)
 @id	ui.the_window_drawn_on_the_gpu_the_icons_are_drawn_in_c_27f197a70f	Вікно, намальоване на GPU. Значки створені кодом. Логотип — єдине зображення.
 @id	ui.theme	Тема
+@id	ui.theme_same_as_the_system	Як у системі
+@id	ui.accent_colour	Колір акценту
 @id	ui.theme_theme	Тема {theme}
 @id	ui.theme_theme_2	Тема: {theme}
 @id	ui.theme_theme_click_to_change_it	Тема «{theme}». Натисніть, щоб змінити.
@@ -963,8 +990,14 @@
 @id	ui.welcome_notebook_keep_mine	Залишити мою копію
 @id	ui.welcome_wizard_back	Назад
 @id	ui.welcome_wizard_finish	Готово
-@id	ui.welcome_wizard_done_title	Дякуємо
-@id	ui.welcome_wizard_done_body	NoteCraft готовий до використання. Ваші вибори збережено. Це налаштування з'явиться знову лише після скидання параметрів.
+@id	ui.minimize	Згорнути
+@id	ui.welcome_wizard_done_title	Перевірте свій вибір
+@id	ui.skip_setup	Закрити й пропустити налаштування
+@id	ui.heading_level	Заголовок {level}
+@id	ui.active_session	Поточний сеанс
+@id	ui.notes_as_files	Нотатки у звичайних файлах і папках.
+@id	ui.printed_images	Сторінки друкуються як зображення. Для пошуку в тексті скористайтеся спільним доступом та експортом файлів HTML або Markdown.
+@id	ui.next_launch	Наступний запуск
 @id	ui.kept_in_this_tab	Зберігається в цій вкладці
 @id	ui.session_only_storage_notice	Нотатки лише для цього сеансу: зміни зникають після перезавантаження або закриття вкладки.
 @id	ui.session_storage_guard_failed	Не вдалося ввімкнути попередження про закриття вкладки. Скопіюйте нотатки, перш ніж перезавантажувати або закривати цю вкладку.
@@ -1029,6 +1062,7 @@
 @id	ui.check_for_updates	Перевірити оновлення
 @id	ui.check_for_updates_hint	Перевіряє GitHub на наявність новішого випуску щоразу під час запуску NoteCraft і коли ви натискаєте «Перевірити оновлення». Завантажує й установлює, лише коли ви натискаєте «Оновити й перезапустити».
 @id	ui.update_check_off_at_start	Не перевіряти оновлення під час запуску
+@id	ui.check_for_updates_when_notecraft_starts	Перевіряти оновлення під час запуску NoteCraft
 @id	ui.update_check_not_saved	Не вдалося зберегти налаштування оновлень: {error}
 @id	ui.open_the_releases_page	Відкрити сторінку випусків
 @id	ui.update_checking	Пошук новішої версії…
@@ -1187,6 +1221,7 @@
 @id	ui.portable_export_title	Переносний експорт і поширення
 @id	ui.portable_export_explanation	Перегляньте переносну папку блокнота з вибраним вмістом, його ресурсами та пов'язаними локальними сторінками. Підготовка ніколи не надсилає дані й не змінює джерело.
 @id	ui.portable_share_fallback	Системне поширення ще не інтегровано. Збережіть експорт, а потім поділіться всією папкою в обраній програмі. Локальний шлях не надає віддаленого доступу. Обліковий запис не потрібен.
+@id	ui.export_check_before_writing	Перевірка перед записом
 @id	ui.portable_open_page	Відкрийте сторінку, щоб вибрати її сторінку, розділ або блокнот.
 @id	ui.portable_original_formats	Формат: оригінальні файли HTML / CMGFM без перетворення. Це знімок експорту, а не «Зберегти копію» чи «Друк». Експорт у OneNote і PDF тут не пропонується.
 @id	ui.portable_download_destination	Призначення: папка завантажень вашого браузера. Переглянуті файли буде запаковано в ZIP. Розпакуйте всю папку, перш ніж відкривати її в NoteCraft.
@@ -1205,6 +1240,9 @@
 @id	ui.portable_saved	Експорт збережено в {path}
 @id	ui.portable_no_snapshot	Перегляньте експорт, перш ніж записувати його.
 @id	ui.portable_send_hint	Перегляньте переносну копію цієї сторінки, перш ніж нею поділитися
+@id	ui.export_step_what	Що експортувати
+@id	ui.export_step_where	Куди зберегти
+@id	ui.export_step_review	Перегляд і запис
 @id	ui.ink_help_2	Довідка\nз рукопису
 @id	ui.ink_help_tip	Відкрити сторінку вітального блокнота про рукопис і малювання
 @id	ui.ink_help_missing	Довідка з малювання є у вітальному блокноті, який не відкрито. Додайте його знову з підказки першого запуску або відкрийте його папку через «Файл > Відкрити».
@@ -1832,6 +1870,13 @@
 @id	ui.centre_the_page_tip	У широкому вікні сторінка розташована посередині. Вимкніть це, щоб починати її біля лівого краю. Сторінка з розміром паперу залишається по центру.
 @id	ui.fit_the_date_box	Підганяти блок дати
 @id	ui.fit_the_date_box_tip	Блок дати нової сторінки має висоту своєї дати, як будь-який інший блок, а не містить двадцять порожніх рядків. Натисніть під ним, щоб почати інший блок.
+@id	ui.centre_the_page_desc	Тримати сторінку посередині широкого вікна.
+@id	ui.show_note_containers_desc	Показувати краї блоку, поки ви в ньому працюєте.
+@id	ui.outline_new_boxes_desc	Показувати краї нового блоку, щойно ви клацнете на папері.
+@id	ui.fit_the_date_box_desc	Поле дати нової сторінки заввишки лише з саму дату.
+@id	ui.new_page_size_desc	Наявні сторінки зберігають свій розмір.
+@id	ui.auto_switch_desc	Дотик пера до сторінки бере його; введення тексту відкладає.
+@id	ui.scratch_out_desc	Закресліть рукописні штрихи зиґзаґом, щоб стерти їх.
 @id	ui.outline_new_boxes	Обводити нові блоки
 @id	ui.outline_new_boxes_tip	Натискання на папері одразу показує краї й ручку нового блоку. Вимкніть це, щоб бачити лише курсор, доки щось не напишете.
 @id	ui.show_note_containers	Показувати контейнери нотаток на сторінках
@@ -2388,4 +2433,27 @@
 @id	ui.file_info	Відомості
 @id	ui.file_share	Поділитися
 @id	ui.file_export	Експорт
+@id	ui.file_share_and_export	Поділитися та експорт
 @id	ui.file_about	Про програму
+@id	ui.pencil_case	Пенал
+@id	ui.pencil_case_tip	Дістаньте свій пенал із ручками, гумками та командами. Він плаває над сторінкою і лишається видимим у режимі перегляду на всю сторінку.
+@id	ui.add_to_pencil_case	Додати до пенала
+@id	ui.remove_from_pencil_case	Вилучити з пенала
+@id	ui.pencil_case_item	{item} (пенал)
+@id	ui.pencil_case_added	Додано до пенала.
+@id	ui.pencil_case_has_it	Це вже є в пеналі.
+@id	ui.pencil_case_full	Пенал заповнено. Спершу вилучіть щось.
+@id	ui.open_pencil_case	Відкрити пенал
+@id	ui.fold_pencil_case	Згорнути пенал
+@id	ui.move_pencil_case	Перемістити пенал
+@id	ui.hide_pencil_case	Сховати пенал
+@id	ui.pencil_case_empty	Клацніть правою кнопкою ручку або команду й виберіть «Додати до пенала».
+@id	ui.pencil_case_options	Параметри пенала
+@id	ui.pencil_case_fold_after_use	Згортати після вибору інструмента
+@id	ui.customize_pencil_case	Налаштувати пенал...
+@id	ui.customize_pencil_case_title	Налаштування пенала
+@id	ui.customize_pencil_case_about	Позначте команди, які треба тримати в пеналі. Ручки й гумки додаються з їхніх власних меню на вкладці «Малювання».
+@id	ribbon_custom.lasso	Виділення ласо
+@id	ribbon_custom.panning_hand	Рука для переміщення
+@id	ribbon_custom.undo_stroke	Скасувати штрих
+@id	ribbon_custom.redo_stroke	Повторити штрих

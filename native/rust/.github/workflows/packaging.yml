@@ -117,40 +117,85 @@ jobs:
             dist/linux/*.deb
             dist/linux/*.rpm
           if-no-files-found: error
-      # The Arch package and the Flatpak bundle are new formats. They build after the formats above are uploaded,
-      # and a failure here is reported without holding back the nightly website and release.
-      - name: Build the Arch package and Flatpak bundle
-        id: extra
-        continue-on-error: true
+
+  # The Arch package and the Flatpak bundle build on Ubuntu 24.04, not 22.04. On 22.04, Flatpak's
+  # bundler (flatpak-builder 1.2) runs appstream-compose inside its sandbox, and no package there
+  # provides it (issue #913 and the v0.0.34 backfill). Neither format needs the 22.04 glibc baseline:
+  # Flatpak builds against its own runtime, and Arch is rolling.
+  # Each job unpacks the binaries from the tarball the linux job built, so nothing is compiled twice.
+  # One format per job: a failing Arch build never discards the Flatpak bundle, or the reverse.
+  # A failure is not hidden: the Publish step requires both files for both arches.
+  linux-extra:
+    if: ${{ inputs.android_only != true }}
+    name: Linux ${{ matrix.arch }} ${{ matrix.format }} package
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04, nfpm: Linux_x86_64, format: arch }
+          - { arch: x86_64, runner: ubuntu-24.04, nfpm: Linux_x86_64, format: flatpak }
+          - { arch: aarch64, runner: ubuntu-24.04-arm, nfpm: Linux_arm64, format: arch }
+          - { arch: aarch64, runner: ubuntu-24.04-arm, nfpm: Linux_arm64, format: flatpak }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: bash .github/scripts/linux-deps.sh packaging
+      - name: Install nfpm
+        if: matrix.format == 'arch'
+        run: |
+          set -eu
+          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_${{ matrix.nfpm }}.tar.gz" | sudo tar -xz -C /usr/local/bin nfpm
+          nfpm --version
+      - name: Install Rust
+        run: rustup install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: notecraft-linux-${{ matrix.arch }}
+          path: dist/linux
+      - name: Restore the release binaries from the tarball
+        # The tarball holds the same notecraft and notecraft-cli the linux job built.
         run: |
           set -euo pipefail
-          packaging/linux/package.sh --skip-build --formats "arch flatpak"
-          NOTECRAFT_TEST_ARCH=1 packaging/linux/test.sh
+          tarballs=(dist/linux/*-linux-${{ matrix.arch }}.tar.gz)
+          test "${#tarballs[@]}" -eq 1
+          tar -xzf "${tarballs[0]}" -C "$RUNNER_TEMP"
+          root=$(find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -type d -name 'notecraft-*-linux-${{ matrix.arch }}')
+          test -n "$root"
+          mkdir -p target/release
+          install -m755 "$root/bin/notecraft" "$root/bin/notecraft-cli" target/release/
+      - name: Build the ${{ matrix.format }} package
+        run: packaging/linux/package.sh --skip-build --formats "${{ matrix.format }}"
+      - name: Test the Arch package
+        if: matrix.format == 'arch'
+        run: NOTECRAFT_TEST_ARCH=1 packaging/linux/test.sh
+      - name: Test the Flatpak bundle
+        if: matrix.format == 'flatpak'
+        run: |
+          set -euo pipefail
           flatpak install --user -y --noninteractive --reinstall dist/linux/*.flatpak
           flatpak run --command=notecraft com.alientechsoftware.notecraft --version
           flatpak run --command=sh com.alientechsoftware.notecraft -c '
             test -f /app/share/notecraft/demo/welcome-to-notecraft/html/00-start/welcome/index.html &&
             test -f /app/share/notecraft/demo/welcome-to-notecraft/cmgfm/00-start/welcome/index.md
           '
-      - name: Attest the Arch package and Flatpak bundle
-        if: steps.extra.outcome == 'success'
+      - name: Attest the package
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/linux/*.pkg.tar.zst
-            dist/linux/*.flatpak
-      - if: steps.extra.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          subject-path: dist/linux/*.${{ matrix.format == 'arch' && 'pkg.tar.zst' || 'flatpak' }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: notecraft-linux-${{ matrix.arch }}-extra
+          name: notecraft-linux-${{ matrix.arch }}-${{ matrix.format }}
           compression-level: 0
           path: |
             dist/linux/*.pkg.tar.zst
             dist/linux/*.flatpak
           if-no-files-found: error
-      - name: Report a failed Arch or Flatpak build
-        if: steps.extra.outcome == 'failure'
-        run: echo "::warning::the Arch package or Flatpak bundle failed for ${{ matrix.arch }}; the release goes out without them"
 
   windows:
     if: ${{ inputs.android_only != true }}
@@ -205,7 +250,10 @@ jobs:
           - arch: x86_64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 150
+    # Store Apple credentials only in macos-signing, with deployment branches restricted
+    # to main (no tag rules). macos-unsigned must not contain signing credentials.
+    environment: ${{ github.ref == 'refs/heads/main' && github.ref_protected && (github.workflow_ref == format('{0}/.github/workflows/nightly-release.yml@refs/heads/main', github.repository) || github.workflow_ref == format('{0}/.github/workflows/packaging.yml@refs/heads/main', github.repository)) && 'macos-signing' || 'macos-unsigned' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -217,12 +265,140 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           save-if: false
+      - name: Verify the signing source is on protected main
+        id: signing-source
+        if: ${{ github.ref == 'refs/heads/main' && github.ref_protected && (github.workflow_ref == format('{0}/.github/workflows/nightly-release.yml@refs/heads/main', github.repository) || github.workflow_ref == format('{0}/.github/workflows/packaging.yml@refs/heads/main', github.repository)) }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          echo "artifact=macos-pending-${{ matrix.arch }}-$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # An exact pattern allows zero matches if a previous attempt failed before submission.
+      # No token or run ID: only this run's artifacts, including earlier attempts.
+      - name: Restore the pending notarization on retry
+        if: ${{ github.run_attempt > 1 && steps.signing-source.outcome == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ${{ steps.signing-source.outputs.artifact }}
+          merge-multiple: true
+          path: dist/macos
+      - name: Check the restored submission
+        if: ${{ github.run_attempt > 1 && steps.signing-source.outcome == 'success' }}
+        id: resume
+        run: |
+          set -euo pipefail
+          if [[ -d dist/macos ]]; then
+            source packaging/OSX/notarization.sh
+            cd dist/macos
+            ids="$(read_submission ./*.dmg ./*.zip submission.json)" || {
+              echo "::error::The saved notarization receipt or package hashes do not match."
+              exit 1
+            }
+            echo "id=$(tail -n 1 <<< "$ids")" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Import Developer ID certificate
+        if: ${{ steps.signing-source.outcome == 'success' && !steps.resume.outputs.id }}
+        id: signing-cert
+        env:
+          P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$P12_BASE64" && -z "$P12_PASSWORD" && -z "$SIGNING_IDENTITY" ]]; then
+            echo "No Developer ID certificate configured; packaging stays ad-hoc signed."
+            exit 0
+          fi
+          if [[ -z "$P12_BASE64" || -z "$SIGNING_IDENTITY" ]]; then
+            # Name the empty secret, never its value. Both must be set, or none.
+            [[ -z "$P12_BASE64" ]] && echo "::error::Secret APPLE_DEVELOPER_ID_P12 is empty; set it, or clear all three Apple secrets."
+            [[ -z "$SIGNING_IDENTITY" ]] && echo "::error::Secret APPLE_SIGNING_IDENTITY is empty; set it, or clear all three Apple secrets."
+            exit 1
+          fi
+          umask 077
+          keychain="$RUNNER_TEMP/notecraft-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          p12="$(mktemp "$RUNNER_TEMP/notecraft-developer-id.XXXXXXXX")"
+          trap 'rm -f "$p12"' EXIT
+          printf '%s' "$P12_BASE64" | base64 -D > "$p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          # Log the bundle shape without any secret value (sizes, cipher, MAC only).
+          echo "p12 bytes: $(wc -c < "$p12")  sha256: $(shasum -a 256 "$p12" | cut -d' ' -f1)"
+          openssl pkcs12 -in "$p12" -passin env:P12_PASSWORD -info -nokeys -noout 2>&1 | sed -E 's/[A-Za-z0-9+\/=]{40,}/<redacted>/g' || true
+          security import "$p12" -k "$keychain" -P "$P12_PASSWORD" -t cert -f pkcs12 -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          keychains=("$keychain")
+          while IFS= read -r entry; do
+            entry="${entry#*\"}"
+            entry="${entry%\"*}"
+            if [[ -n "$entry" ]]; then keychains+=("$entry"); fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "${keychains[@]}"
+          echo "imported=true" >> "$GITHUB_OUTPUT"
+
       - name: Build app, DMG and CLI archive
-        run: packaging/OSX/package.sh --arch "${{ matrix.arch }}"
+        if: ${{ !steps.resume.outputs.id }}
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ steps.signing-cert.outputs.imported == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+        run: packaging/OSX/package.sh --arch "${{ matrix.arch }}" --defer-notarization
+      - name: Remove temporary signing keychain
+        if: ${{ always() && steps.signing-source.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/notecraft-signing.keychain-db"
+          if [[ -e "$keychain" ]]; then security delete-keychain "$keychain"; fi
       - name: Reject stale or changed binaries
+        if: ${{ !steps.resume.outputs.id }}
         run: packaging/OSX/test-stale.sh "${{ matrix.arch }}"
       - name: Reject mismatched source provenance
         run: bash packaging/OSX/test-provenance.sh
+      - name: Submit the signed disk image once
+        if: steps.signing-cert.outputs.imported == 'true'
+        env: &notary_credentials
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          source packaging/OSX/notarization.sh
+          cd dist/macos
+          apple_notary submit ./*.dmg --output-format json | save_submission ./*.dmg ./*.zip > submission.json
+          jq -r '"Submitted " + .id' submission.json
+      # Neither release workflow collects this intermediate artifact (both select notecraft-*).
+      - name: Save the signed files before waiting for Apple
+        if: steps.signing-cert.outputs.imported == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.signing-source.outputs.artifact }}
+          compression-level: 0
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.zip
+            dist/macos/submission.json
+          if-no-files-found: error
+      # Waits on every saved submission and sends the same signed DMG again when the newest
+      # one has had no verdict for an hour. If Apple still has not answered after 75 minutes,
+      # the signed DMG ships without a stapled ticket, so Apple's queue cannot block the
+      # nightly (issue #983). A rejection or any other error still fails the job.
+      - name: Wait for acceptance, staple and validate the ticket
+        if: steps.signing-cert.outputs.imported == 'true' || steps.resume.outputs.id
+        env: *notary_credentials
+        run: |
+          set -euo pipefail
+          source packaging/OSX/notarization.sh
+          cd dist/macos
+          code=0
+          NOTARY_WAIT_MINUTES=75 finish_notarization ./*.dmg ./*.zip submission.json || code=$?
+          case "$code" in
+            0) ;;
+            75)
+              ids="$(jq -r '[.submissions[]?.id // .id] | join(" ")' submission.json)" || ids=unknown
+              echo "::warning::Apple has not finished notarizing submissions $ids. Shipping the signed DMG without a stapled ticket."
+              echo "macOS ${{ matrix.arch }}: notarization pending at Apple (submissions $ids); the DMG is signed but not stapled." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *) exit "$code" ;;
+          esac
       - name: Verify package contents and mounted DMG
         run: packaging/OSX/verify.sh "${{ matrix.arch }}"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

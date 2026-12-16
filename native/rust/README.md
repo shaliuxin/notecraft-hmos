@@ -1,4 +1,8 @@
 <p align="center">
+  <b>English</b> · <a href="README.es.md">Español</a> · <a href="README.zh.md">中文</a> · <a href="README.ru.md">Русский</a> · <a href="README.ja.md">日本語</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ar.md">العربية</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ko.md">한국어</a> · <a href="README.nl.md">Nederlands</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.fa.md">فارسی</a> · <a href="README.he.md">עברית</a> · <a href="README.ur.md">اردو</a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/notecraft-social-dark.png">
     <img alt="NoteCraft. A clean-room OneNote recreation for local files and sync on your terms." src="assets/brand/notecraft-social-light.png" width="100%">
@@ -67,7 +71,7 @@ Every picture below is NoteCraft itself, drawn off screen by its own test harnes
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/ribbon-home.png" alt="The Home tab of the ribbon with groups for Clipboard, Basic Text, Styles, Tags, Email and Meetings; the Styles box previews Heading 1 and Heading 2 and the Tags box shows To Do and Important" width="100%"><p align="center"><sub><b>Home.</b> An Office-style ribbon: groups, galleries for styles and tags, and the controls that are not built yet say so.</sub></p></td>
+<td width="50%" valign="top"><img src="docs/images/ribbon-home.png" alt="The Home tab of the ribbon in Brazilian Portuguese, with groups for Clipboard, Basic Text, Styles, Tags, Email and Meetings; the Styles box previews Título 1 and Título 2" width="100%"><p align="center"><sub><b>Home, in Brazilian Portuguese.</b> The interface follows the selected language, including the style gallery.</sub></p></td>
 <td width="50%" valign="top"><img src="docs/images/tags.png" alt="A page called Trip with two to-do boxes, one ticked, and five tagged lines: a star for Important, a question mark, a light bulb for Idea, a telephone and a globe" width="100%"><p align="center"><sub><b>Tags.</b> To Do, Important, Question, Idea and the rest, written into the page as plain text and drawn as the marks you already know.</sub></p></td>
 </tr>
 <tr>
@@ -139,7 +143,7 @@ Every picture below is NoteCraft itself, drawn off screen by its own test harnes
 | **Languages** | The interface in 22 languages, including Arabic, Hebrew, Persian and Urdu written right to left; the Welcome notebook in 16 |
 | **Safety** | Autosave through a temporary file and a rename; a checker for the folder rules; every command tested against junk parameters |
 | **Agents** | An MCP server on stdin and stdout: the tree, search, reading and writing pages, making notebooks, running any command; with the window open it can also see what you see, take a screenshot and close a dialog such as the first-start Welcome wizard |
-| **Import** | Import notebook folder and Import file in the window, or `notecraft-cli import onenote`, turns `.one` section files and `.onepkg` packages, the ones the Office note taking app writes, into notebooks, sections, pages and sub-pages in either page format, with pictures, attachments, handwriting, drawings and tags. Password protected sections are not read yet |
+| **Import** | Import notebook folder and Import file in the window, or `notecraft-cli import onenote`, turns `.one` section files and `.onepkg` packages, the ones the Office note taking app writes, into notebooks, sections, pages and sub-pages in either page format, with pictures, attachments, handwriting, drawings and tags. Password protected sections are not read yet. Import Obsidian vault in the window, or `notecraft-cli import obsidian`, brings in an Obsidian vault, with links between pages, pictures and attached files |
 
 The honest picture is in [docs/feature-parity.md](docs/feature-parity.md) (feature by feature
 against the app most people are moving from) and [docs/gaps.md](docs/gaps.md) (what is missing
@@ -170,9 +174,9 @@ cargo run -p notecraft -- --notebooks ./my-notebooks --expand-all
 ```
 
 Use `cargo xtask demo-copy cmgfm` for the CMGFM version. `cargo xtask demo` rebuilds the official
-demo and checks the HTML scratch copy, but never overwrites a changed scratch notebook. If it
-reports drift, review the changes and explicitly approve replacement with
-`cargo xtask demo-copy html --replace`; this replaces edits made to that copy.
+demo and then replaces the HTML scratch copy with it, so any edits made to that copy are lost. To
+replace the copy on purpose without rebuilding, use `cargo xtask demo-copy html --replace`; this
+also discards edits made to that copy.
 
 ## How your notes are stored
 
@@ -326,8 +330,8 @@ opens notebook folders. In the portable zip, run `notecraft-setup.exe` for the s
 run `notecraft.exe` to start without setup. User notebooks remain plain folders, and uninstall
 leaves them in place.
 
-For the Linux tar archive, extract it and run `./notecraft-setup` from the extracted package's
-`bin` directory. Debian packages and the AppImage start the helper from their application entry.
+For the Linux tar archive, extract it and run `usr/bin/notecraft` (the app) or `usr/bin/notecraft-cli`
+(the command line) from the extracted package. The archive does not include a setup helper.
 
 On FreeBSD 15.1 or later, extract the archive into `/usr/local` from a root shell. Use the
 filename you downloaded; for example:

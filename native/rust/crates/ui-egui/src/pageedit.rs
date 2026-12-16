@@ -1120,6 +1120,34 @@ pub(crate) fn caret_on_last_line(text: &str, at: usize) -> bool {
     !text.chars().skip(at).any(|c| c == '\n')
 }
 
+/// Whether the caret at char `at` is on the last row of `text` (`last`) or its first, as `drawn`
+/// laid it out when the field drew it: a long line that wraps has rows of its own, and Up or Down
+/// moves between them before it leaves the block (CodeRabbit on #926). Without a layout, by
+/// the lines.
+fn caret_on_edge_row(text: &str, caret: egui::text::CCursor, drawn: Option<&(std::sync::Arc<egui::Galley>, egui::Pos2)>, last: bool) -> bool {
+    match drawn {
+        // The whole caret, with the side of a soft wrap it is on (CodeRabbit on #926).
+        Some((galley, _)) if !galley.rows.is_empty() => {
+            let row = galley.layout_from_cursor(caret).row;
+            if last { row + 1 >= galley.rows.len() } else { row == 0 }
+        }
+        _ if last => caret_on_last_line(text, caret.index.0),
+        _ => caret_on_first_line(text, caret.index.0),
+    }
+}
+
+/// The caret in the text box `id` before this frame's key presses, with the side of a soft
+/// wrap it was on; at the start when it has none.
+fn caret_cursor(ctx: &egui::Context, id: egui::Id) -> egui::text::CCursor {
+    ctx.data(|d| d.get_temp::<(egui::Id, egui::text::CCursor)>(pre_key_cursor_id()))
+        .and_then(|(field, at)| (field == id).then_some(at))
+        .unwrap_or_else(|| egui::text::CCursor::new(caret_char(ctx, id)))
+}
+
+fn pre_key_cursor_id() -> egui::Id {
+    egui::Id::new("pre-key-cursor")
+}
+
 /// The character the caret is at in the text box `id`, or 0 when it has no caret yet.
 fn caret_char(ctx: &egui::Context, id: egui::Id) -> usize {
     ctx.data(|d| d.get_temp::<(egui::Id, usize)>(pre_key_caret_id())).and_then(|(field, at)| (field == id).then_some(at)).unwrap_or(0)
@@ -1438,23 +1466,7 @@ pub fn stamp_place(ctx: &egui::Context) -> Option<(usize, egui::Rect)> {
     ctx.data(|d| d.get_temp::<(usize, egui::Rect, u64)>(id)).filter(|(_, _, drawn)| pass.saturating_sub(*drawn) <= 1).map(|(i, rect, _)| (i, rect))
 }
 
-pub fn is_page_stamp(blocks: &[Block], i: usize) -> bool {
-    // The first block of a page, or the second when the page opens with its own heading.
-    let after_heading = i == 1 && matches!(blocks.first(), Some(Block::Heading { level: 1, .. }));
-    if !(i == 0 || after_heading) {
-        return false;
-    }
-    // The words themselves, not the marks round them: a page written before the stamp was
-    // plain has its date in italics, and it is still the date.
-    match blocks.get(i) {
-        Some(Block::Paragraph(spans, _)) => {
-            let words: String = spans.iter().map(|s| s.text.as_str()).collect();
-            // With its time left off, or its date, it is still the stamp (issue #541).
-            notecraft_model::time::is_long_date(&words) || notecraft_model::time::parse_stamp(&words).is_some()
-        }
-        _ => false,
-    }
-}
+pub use notecraft_formats::render::is_page_stamp;
 
 /// The text the caret writes in a block, with the stamp's old italics taken off.
 ///
@@ -1652,7 +1664,8 @@ fn table(
     // Tab can move egui focus before the table draws. It still belongs to search
     // if that widget held the keyboard when the frame began.
     let search_owns_keys = ui.ctx().memory(|memory| memory.has_focus(search_id) || memory.had_focus_last_frame(search_id));
-    let (tab, shift, escape, rub) = if live && !search_owns_keys {
+    // A dialog owns Tab, Escape and deletion while the cell waits for focus to return.
+    let (tab, shift, escape, rub) = if live && !search_owns_keys && !crate::app::modal_open(ui.ctx()) {
         ui.input(|i| {
             (i.key_pressed(Key::Tab), i.modifiers.shift, i.key_pressed(Key::Escape), i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
         })
@@ -1780,17 +1793,29 @@ fn table(
                                         .layouter(&mut layouter)
                                         .show(ui)
                                 });
+                                let restore_range = caret.focus && caret.selection.0 != caret.selection.1;
                                 if caret.focus {
                                     out.response.request_focus();
                                     caret.focus = false;
+                                }
+                                if restore_range {
+                                    let len = caret.text.chars().count();
+                                    let mut state = out.state;
+                                    let (at, anchor) = (caret.selection.0.min(len), caret.selection.1.min(len));
+                                    state.cursor.set_char_range(Some(egui::text::CCursorRange {
+                                        primary: egui::text::CCursor::new(at),
+                                        secondary: egui::text::CCursor::new(anchor),
+                                        h_pos: None,
+                                    }));
+                                    state.store(ui.ctx(), id);
+                                    caret.selection = (at, anchor);
+                                } else if let Some(range) = out.cursor_range {
+                                    caret.selection = (range.primary.index.0, range.secondary.index.0);
                                 }
                                 // A cell the keyboard has just gone to, from a container above.
                                 let reveal = reveal_caret_id(ui.ctx());
                                 if ui.data_mut(|d| d.remove_temp::<bool>(reveal)).unwrap_or(false) {
                                     out.response.scroll_to_me(Some(egui::Align::Center));
-                                }
-                                if let Some(range) = out.cursor_range {
-                                    caret.selection = (range.primary.index.0, range.secondary.index.0);
                                 }
                                 if out.response.changed() {
                                     action = Some(Action::SetCell(i, cell, caret.text.clone()));
@@ -1882,6 +1907,22 @@ fn table(
         ui.ctx().pointer_latest_pos().is_some_and(|p| edge_x.iter().skip(1).any(|x| (p.x - x).abs() <= GRAB) && p.y >= edge_y[0] && p.y <= bottom);
     let (pressed, down, at) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos()));
     let over = at.and_then(|p| where_.iter().find(|(_, r)| r.contains(p)).map(|(c, _)| *c));
+    if ui.input(|input| input.pointer.secondary_clicked())
+        && let (Some(p), Some(cell)) = (at, over)
+        && ui.clip_rect().contains(p)
+        && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+    {
+        let selected = picked.filter(|(lo, hi)| (lo.0..=hi.0).contains(&cell.0) && (lo.1..=hi.1).contains(&cell.1));
+        if selected.is_none() && !caret.as_ref().is_some_and(|c| c.block == i && c.cell == Some(cell)) {
+            action = Some(Action::EnterCell(i, cell));
+        }
+        crate::pagemenu::offer_cells(ui, selected.unwrap_or((cell, cell)));
+    } else if crate::floating::menu_keys_down(ui.ctx())
+        && let Some(c) = caret.as_ref().filter(|c| c.block == i)
+        && let Some(cell) = c.cell
+    {
+        crate::pagemenu::offer_cells(ui, picked.unwrap_or((cell, cell)));
+    }
     if pressed && !on_border {
         ui.memory_mut(|m| match over {
             Some(cell) => {
@@ -2112,6 +2153,194 @@ fn finished_colour(ui: &Ui, blocks: &[Block], i: usize, t: &Tokens) -> egui::Col
 
 /// The room a finished block leaves below its words (preview.rs), left below the block being
 /// written in too, so the lines under it do not move when the caret arrives (issue #846).
+/// How many spaces one step of indent is in a code block of this fence language (#898): two in
+/// YAML, JSON and Markdown, where two is the custom, and four elsewhere.
+pub fn code_indent_unit(lang: &str) -> usize {
+    match notecraft_formats::markdown::code_lang(lang).1.trim().to_ascii_lowercase().as_str() {
+        "yaml" | "yml" | "json" | "jsonc" | "json5" | "md" | "markdown" => 2,
+        _ => 4,
+    }
+}
+
+/// The keys a code block keeps for itself (#898), taken from this frame's events in the order
+/// they came, with the words typed between them, so "b", Enter, Enter, "c" in one frame makes
+/// two lines in that order (CodeRabbit on #926). Tab and Shift+Tab indent (`code_tab_by`), Enter
+/// keeps the indent (`code_newline`), and Ctrl+Enter asks to leave the block.
+///
+/// A key the text field must apply itself (an arrow, Backspace, a shortcut, a paste) is left to
+/// it, with what follows up to the next key kept here; from that key on, the keyboard's events
+/// wait for the next frame (`code_keys_later`), when they are taken in order again. After
+/// Ctrl+Enter they wait too, for the line the caret goes to. A letter's own key press, which a
+/// desktop sends before its text, changes nothing. Returns the text, the selection as (other
+/// end, caret), whether to leave, and the events that wait.
+fn code_keys(input: &mut egui::InputState, text: &str, sel: (usize, usize), lang: &str) -> (String, (usize, usize), bool, Vec<egui::Event>) {
+    use egui::{Event, Key};
+    #[derive(PartialEq)]
+    enum Now {
+        Here,
+        Field,
+        Later,
+    }
+    let kept = |e: &Event| matches!(e, Event::Key { key: Key::Tab | Key::Enter, pressed: true, .. });
+    if !input.events.iter().any(kept) {
+        return (text.to_string(), sel, false, Vec::new());
+    }
+    let keyboard = |e: &Event| matches!(e, Event::Text(_) | Event::Key { .. } | Event::Paste(_) | Event::Cut | Event::Copy | Event::Ime(_));
+    let for_the_field = |e: &Event| match e {
+        Event::Key { key, pressed: true, modifiers, .. } => {
+            modifiers.command
+                || modifiers.ctrl
+                || modifiers.alt
+                || matches!(
+                    key,
+                    Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown
+                )
+        }
+        Event::Paste(_) | Event::Cut | Event::Copy | Event::Ime(_) => true,
+        _ => false,
+    };
+    let (mut text, mut sel, mut leave, mut now) = (text.to_string(), sel, false, Now::Here);
+    let (mut rest, mut later) = (Vec::new(), Vec::new());
+    for event in std::mem::take(&mut input.events) {
+        if now == Now::Field && kept(&event) {
+            now = Now::Later;
+        }
+        if now == Now::Later {
+            if keyboard(&event) {
+                later.push(event)
+            } else {
+                rest.push(event)
+            }
+            continue;
+        }
+        if now == Now::Field {
+            rest.push(event);
+            continue;
+        }
+        match &event {
+            Event::Text(words) => {
+                let chars: Vec<char> = text.chars().collect();
+                let (lo, hi) = (sel.0.min(sel.1).min(chars.len()), sel.0.max(sel.1).min(chars.len()));
+                text = chars[..lo].iter().chain(words.chars().collect::<Vec<_>>().iter()).chain(&chars[hi..]).collect();
+                let at = lo + words.chars().count();
+                sel = (at, at);
+            }
+            Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.command && !modifiers.alt && !modifiers.shift => {
+                // What comes after goes to the line below, once the caret is there.
+                leave = true;
+                now = Now::Later;
+            }
+            Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.ctrl && !modifiers.alt => {
+                let (t, (caret, other)) = code_tab_by(&text, sel.1, sel.0, modifiers.shift, code_indent_unit(lang));
+                (text, sel) = (t, (other, caret));
+            }
+            Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none() => {
+                let (t, at) = code_newline(&text, sel, lang);
+                (text, sel) = (t, (at, at));
+            }
+            // The letting go of a key kept here.
+            Event::Key { key: Key::Tab | Key::Enter, pressed: false, .. } => {}
+            e if for_the_field(e) => {
+                now = Now::Field;
+                rest.push(event);
+            }
+            _ => rest.push(event),
+        }
+    }
+    input.events = rest;
+    (text, sel, leave, later)
+}
+
+/// The keyboard events `code_keys` held back, and, after Ctrl+Enter, the code field they must
+/// not go back to: they wait until the keyboard has gone from it to the line below.
+#[derive(Clone, Default)]
+struct CodeKeysLater {
+    events: Vec<egui::Event>,
+    away_from: Option<egui::Id>,
+    frames: u8,
+    // The pass that held them back: another box drawn later in it must not let them go, after
+    // the field they are for has drawn (CodeRabbit on #926).
+    pass: u64,
+}
+
+fn code_keys_later_id() -> egui::Id {
+    egui::Id::new("code-keys-later")
+}
+
+fn hold_code_keys(ctx: &egui::Context, events: Vec<egui::Event>, away_from: Option<egui::Id>) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(code_keys_later_id(), CodeKeysLater { events, away_from, frames: 0, pass }));
+    ctx.request_repaint();
+}
+
+/// Puts the keyboard events held back (`code_keys`) in front of this frame's, once the keyboard
+/// is where they go; after a few frames they go wherever it is.
+fn code_keys_later(ctx: &egui::Context) {
+    let Some(mut later) = ctx.data_mut(|d| d.remove_temp::<CodeKeysLater>(code_keys_later_id())) else {
+        return;
+    };
+    let pass = ctx.cumulative_pass_nr();
+    if later.pass == pass {
+        ctx.data_mut(|d| d.insert_temp(code_keys_later_id(), later));
+        return;
+    }
+    let focused = ctx.memory(|m| m.focused());
+    let waiting = later.away_from.is_some_and(|field| focused.is_none() || focused == Some(field));
+    if waiting && later.frames < 6 {
+        later.frames += 1;
+        later.pass = pass;
+        ctx.data_mut(|d| d.insert_temp(code_keys_later_id(), later));
+        ctx.request_repaint();
+        return;
+    }
+    ctx.input_mut(|input| {
+        let now = std::mem::take(&mut input.events);
+        input.events = later.events.into_iter().chain(now).collect();
+    });
+}
+
+/// Enter in a code block (#898): what is selected goes, and the new line starts with the indent
+/// of the line the caret was on, one step deeper after an opening bracket (or a key that opens
+/// a map in YAML). Returns the text and where the caret goes, in characters.
+pub fn code_newline(text: &str, sel: (usize, usize), lang: &str) -> (String, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let (lo, hi) = (sel.0.min(sel.1).min(chars.len()), sel.0.max(sel.1).min(chars.len()));
+    let start = chars[..lo].iter().rposition(|c| *c == '\n').map_or(0, |n| n + 1);
+    let line: String = chars[start..lo].iter().collect();
+    let mut indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let before = line.trim_end();
+    let yaml = matches!(notecraft_formats::markdown::code_lang(lang).1.trim().to_ascii_lowercase().as_str(), "yaml" | "yml");
+    if before.ends_with(['{', '[', '(']) || (yaml && before.ends_with(':')) {
+        indent.extend(std::iter::repeat_n(' ', code_indent_unit(lang)));
+    }
+    let mut out: String = chars[..lo].iter().collect();
+    out.push('\n');
+    out.push_str(&indent);
+    let at = out.chars().count();
+    out.extend(&chars[hi..]);
+    (out, at)
+}
+
+/// What a change from a code block's header row does. Wrapping is a setting of this device,
+/// not of the page: it goes to the frame's data, where the window keeps it from (#898).
+fn code_edit_action(ui: &Ui, block: usize, edit: crate::preview::CodeEdit) -> Option<Action> {
+    if let crate::preview::CodeEdit::Wrap(on) = edit {
+        ui.data_mut(|d| d.insert_temp(crate::preview::code_wrap_id(), on));
+        ui.ctx().request_repaint();
+        return None;
+    }
+    Some(Action::CodeEdit(block, edit))
+}
+
 fn room_below(ui: &mut Ui, block: &Block, zoom: f32) {
     if matches!(block, Block::Paragraph(..) | Block::Quote(..) | Block::Code { .. } | Block::MathBlock(..)) {
         ui.add_space(4.0 * zoom);
@@ -2753,6 +2982,8 @@ pub fn show_blocks(
     zoom: f32,
     allow_text_drag: bool,
 ) -> Changed {
+    // Keys a code block held back last frame come first, in the order they were typed.
+    code_keys_later(ui.ctx());
     let mut changed = Changed::default();
     let mut action: Option<Action> = None;
     let count = blocks.len();
@@ -2876,6 +3107,8 @@ pub fn show_blocks(
                 ui.fonts_mut(|f| f.layout_job(job))
             };
             let mut at_start = false;
+            let mut code_keyed = false;
+            let mut code_edit = None;
             let mut selection = None;
             let mut ticked = None;
             let mut input_caret = None;
@@ -2984,50 +3217,27 @@ pub fn show_blocks(
                 }
                 continue;
             }
-            // A diagram being edited stays drawn above its source, and follows what is typed.
-            if matches!(&block, Block::Code { lang, .. } if lang == "mermaid") {
+            // A diagram being edited stays drawn above its source, and follows what is typed. Its
+            // header row stays above it, where the finished block has it (#898).
+            let diagram = matches!(&block, Block::Code { lang, .. } if crate::preview::is_diagram(lang));
+            let diagram_numbered = matches!(&block, Block::Code { lang, .. } if notecraft_formats::markdown::code_lang(lang).0);
+            if diagram {
                 egui::Frame::new().fill(t.editor).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    let rtl = page.is_some_and(notecraft_model::Dir::is_rtl);
+                    if let (Some(edit), _) = crate::preview::code_header(ui, i, "mermaid", diagram_numbered, &c.text, t, zoom, rtl, true) {
+                        code_edit = Some(edit);
+                    }
                     crate::diagramview::show_zoomed(ui, &c.text, t, zoom);
                 });
                 ui.add_space(4.0);
             }
-            // Tab and Shift+Tab indented in a code block this frame, and a language chosen from
-            // its header (issue #898).
-            let mut tabbed = false;
-            let mut new_language: Option<String> = None;
             let resp = ui
                 .with_layout(row, |ui| {
                     if let Some(done) = lead(ui, &block, t) {
                         ticked = Some(done);
                     }
                     let multiline = matches!(block, Block::Code { .. } | Block::MathBlock(_, _));
-                    // In code, Tab indents and Shift+Tab outdents the lines the selection is on, as
-                    // in a code editor, rather than sending the keyboard to the next control (#898).
-                    if matches!(block, Block::Code { .. })
-                        && ui.memory(|m| m.has_focus(id))
-                        && let Some(outdent) = ui.input_mut(|i| {
-                            if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
-                                Some(true)
-                            } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
-                                Some(false)
-                            } else {
-                                None
-                            }
-                        })
-                        && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id)
-                        && let Some(range) = state.cursor.char_range()
-                    {
-                        let (primary, secondary) = (range.primary.index.0, range.secondary.index.0);
-                        let (text, (p, s)) = code_tab(&c.text, primary, secondary, outdent);
-                        if text != c.text {
-                            c.text = text;
-                            tabbed = true;
-                        }
-                        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(s), egui::text::CCursor::new(p))));
-                        state.store(ui.ctx(), id);
-                        c.selection = (p.min(s), p.max(s));
-                    }
                     // A caret moved into this block by a key lands where the move asked (the start from Down),
                     // not at the end the text field kept from before.
                     // The text field moves its cursor to the end when it gains focus, a frame after the
@@ -3044,61 +3254,128 @@ pub fn show_blocks(
                         }
                         c.selection = (at, at);
                     }
+                    // Before the caret is read for the keys the text field applies, so Backspace
+                    // after a Tab sees where the Tab left the caret (CodeRabbit on #926).
+                    // Keys a code block keeps for itself (#898): Tab and Shift+Tab indent its lines,
+                    // Enter starts a line at the same indent, and Ctrl+Enter leaves it for the line after.
+                    if let Block::Code { lang, .. } = &block
+                        && ui.memory(|m| m.has_focus(id))
+                    {
+                        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                        let sel = state.cursor.char_range().map_or(c.selection, |r| (r.secondary.index.0, r.primary.index.0));
+                        let (text, moved, out_below, later) = ui.input_mut(|input| code_keys(input, &c.text, sel, lang));
+                        if !later.is_empty() {
+                            hold_code_keys(ui.ctx(), later, out_below.then_some(id));
+                        }
+                        if text != c.text || moved != sel {
+                            let sel = moved;
+                            let range = egui::text::CCursorRange::two(egui::text::CCursor::new(sel.0), egui::text::CCursor::new(sel.1));
+                            code_keyed |= text != c.text;
+                            c.text = text;
+                            c.selection = sel;
+                            state.cursor.set_char_range(Some(range));
+                            state.store(ui.ctx(), id);
+                        }
+                        if out_below {
+                            action = Some(Action::LineAfter(i));
+                        }
+                    }
                     let pre_key = egui::TextEdit::load_state(ui.ctx(), id).and_then(|st| st.cursor.char_range());
                     // A deletion that moves the caret to zero is not a block join.
                     at_start = pre_key.is_some_and(|r| r.primary.index.0 == 0 && r.secondary.index.0 == 0);
                     ui.data_mut(|d| d.insert_temp(pre_key_caret_id(), (id, pre_key.map_or(0, |r| r.primary.index.0))));
+                    if let Some(range) = pre_key {
+                        ui.data_mut(|d| d.insert_temp(pre_key_cursor_id(), (id, range.primary)));
+                    }
                     let out = if multiline {
                         // The same box the finished block is drawn in (preview.rs), so the block does not
                         // change its look when the caret arrives in it.
-                        egui::Frame::new()
-                            .fill(t.code_bg)
-                            .corner_radius(6.0)
-                            .inner_margin(8.0)
-                            .show(ui, |ui| {
+                        // The code's language: its card, header row and colours (issue #898).
+                        let language = match &block {
+                            Block::Code { lang, .. } => Some(notecraft_formats::markdown::code_lang(lang).1.to_string()),
+                            _ => None,
+                        };
+                        let numbered = matches!(&block, Block::Code { lang, .. } if notecraft_formats::markdown::code_lang(lang).0);
+                        let card = if language.is_some() {
+                            crate::codeview::code_card(t)
+                        } else {
+                            egui::Frame::new().fill(t.code_bg).corner_radius(6.0).inner_margin(8.0)
+                        };
+                        // Top to bottom from the left, the header over the code, as in the finished
+                        // block: in the row's own layout the header would sit beside the code and push
+                        // it along.
+                        card.show(ui, |ui| {
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.set_width(ui.available_width());
-                                // The row this block sits in is horizontal; the header goes above the code, as in view.
-                                ui.vertical(|ui| {
-                                // The code's language: its header row and its colours (issue #898).
-                                let language = match &block {
-                                    Block::Code { lang, .. } => Some(notecraft_formats::markdown::code_lang(lang).1.to_string()),
-                                    _ => None,
-                                };
-                                if let Some(language) = &language {
-                                    new_language = crate::preview::code_header(ui, language, &c.text, t, zoom, true);
+                                if let Some(language) = language.as_ref().filter(|_| !diagram) {
+                                    let rtl = page.is_some_and(notecraft_model::Dir::is_rtl);
+                                    if let (Some(edit), _) = crate::preview::code_header(ui, i, language, numbered, &c.text, t, zoom, rtl, true) {
+                                        code_edit = Some(edit);
+                                    }
                                 }
                                 let at = (i, c.text.clone(), c.selection);
+                                // Long lines wrap or scroll as in the finished block (#898).
+                                let wrap_lines = crate::preview::code_wrap(ui.ctx());
+                                let code_width = crate::preview::code_wrap_width(ui, &c.text, numbered, wrap_lines, size, ui.available_width());
                                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                                    let mut job = match &language {
-                                        Some(language) => crate::preview::code_job(ui, language, text.as_str(), t, size, wrap),
-                                        None => egui::text::LayoutJob::simple(
-                                            text.as_str().to_string(),
-                                            egui::FontId::monospace(size),
-                                            ui.visuals().text_color(),
-                                            wrap,
-                                        ),
+                                    let job = match &language {
+                                        // The finished block's own layout: colours, line height, left to right.
+                                        Some(language) => crate::preview::code_job(ui, language, text.as_str(), t, size, if wrap_lines { wrap } else { code_width }),
+                                        None => {
+                                            let mut job = egui::text::LayoutJob::simple(
+                                                text.as_str().to_string(),
+                                                egui::FontId::monospace(size),
+                                                ui.visuals().text_color(),
+                                                wrap,
+                                            );
+                                            // As egui's own layouter does: the block's alignment, and spaces typed at a line's end kept.
+                                            job.halign = align;
+                                            job.keep_trailing_whitespace = true;
+                                            job
+                                        }
                                     };
-                                    // As egui's own layouter does: the block's alignment, and spaces typed at a line's end kept.
-                                    job.halign = align;
-                                    job.keep_trailing_whitespace = true;
                                     ui.fonts_mut(|f| f.layout_job(job))
                                 };
+                                let numbers = numbered.then(|| {
+                                    let job = crate::preview::code_job(ui, language.as_deref().unwrap_or_default(), &c.text, t, size, code_width);
+                                    ui.fonts_mut(|f| f.layout_job(job))
+                                });
                                 steady_blink(ui, (at.0, &at.1, at.2), |ui| {
-                                    egui::TextEdit::multiline(&mut GraphemeBuffer(&mut c.text))
+                                    let mut buffer = GraphemeBuffer(&mut c.text);
+                                    let edit = egui::TextEdit::multiline(&mut buffer)
                                         .id(id)
-                                        // Tab stays in the code, where it indents (issue #898).
+                                        // Tab stays in a code block, which indents with it (#898).
                                         .lock_focus(language.is_some())
                                         .frame(egui::Frame::NONE)
                                         .desired_width(ui.available_width())
-                                        .horizontal_align(align)
+                                        // Code reads left to right on any page (#898).
+                                        .horizontal_align(if language.is_some() { egui::Align::LEFT } else { align })
                                         .font(egui::FontId::monospace(size))
-                                        .layouter(&mut layouter)
-                                        .show(ui)
+                                        .layouter(&mut layouter);
+                                    // One row at least, not egui's four, and no taller than its lines (a widget's
+                                    // least height is more than one line of code), so a short block is as tall
+                                    // as when it is read.
+                                    if language.is_some() {
+                                        // The finished block's number column and code strip, in their places (#898).
+                                        ui.horizontal_top(|ui| {
+                                            if let Some(numbers) = &numbers {
+                                                crate::preview::code_numbers(ui, numbers, t, size);
+                                            }
+                                            let visible = if wrap_lines { code_width } else { ui.available_width() };
+                                            crate::preview::code_body(ui, i, wrap_lines, t, |ui| {
+                                                ui.spacing_mut().interact_size.y = 0.0;
+                                                edit.desired_width(visible).desired_rows(1).show(ui)
+                                            })
+                                        })
+                                        .inner
+                                    } else {
+                                        edit.show(ui)
+                                    }
                                 })
-                                })
-                                .inner
                             })
                             .inner
+                        })
+                        .inner
                     } else {
                         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id)
                             && let Some(range) = state.cursor.char_range()
@@ -3334,15 +3611,10 @@ pub fn show_blocks(
                     None => resp.scroll_to_me(Some(egui::Align::Center)),
                 }
             }
-            if let Some(chosen) = new_language.take()
-                && let Some(Block::Code { lang, .. }) = blocks.get_mut(i)
-            {
-                // The numbered lines stay as they were; only the language changes.
-                let numbered = notecraft_formats::markdown::code_lang(lang).0;
-                *lang = if numbered { format!("{}{chosen}", notecraft_formats::markdown::NUMBERED) } else { chosen };
-                changed.blocks = true;
+            if let Some(edit) = code_edit {
+                action = code_edit_action(ui, i, edit);
             }
-            if resp.changed() || tabbed {
+            if resp.changed() || code_keyed {
                 // What was typed goes into the block at once, so the page and the file
                 // follow the caret without waiting for it to leave the block.
                 if let Some(b) = blocks.get_mut(i) {
@@ -3382,17 +3654,21 @@ pub fn show_blocks(
                     action = Some(Action::Indent(i, !shift));
                 } else if escape {
                     action = Some(Action::Leave);
-                } else if up && caret_on_first_line(&c.text, caret_char(ui.ctx(), id)) {
+                } else if up && caret_on_edge_row(&c.text, caret_cursor(ui.ctx(), id), drawn_words.as_ref().filter(|_| multiline), false) {
                     if let Some(image) = previous_whole_block_image(blocks, i, shown_title) {
                         changed.select_object = Some((image, "image".to_string()));
                     } else {
                         action = adjacent_writable(blocks, i, false, shown_title).map(Action::Move);
                     }
-                } else if down && (!multiline || caret_on_last_line(&c.text, caret_char(ui.ctx(), id))) {
+                } else if down && (!multiline || caret_on_edge_row(&c.text, caret_cursor(ui.ctx(), id), drawn_words.as_ref(), true)) {
                     if let Some(image) = next_whole_block_image(blocks, i, shown_title) {
                         changed.select_object = Some((image, "image".to_string()));
                     } else {
                         action = adjacent_writable(blocks, i, true, shown_title).map(Action::MoveStart);
+                        // Code at the end of the page: Down goes on to a new line after it (#898).
+                        if action.is_none() && matches!(block, Block::Code { .. }) {
+                            action = Some(Action::LineAfter(i));
+                        }
                     }
                 } else if multiline && left && selection.is_some_and(|(a, b)| a == 0 && b == 0) {
                     action = adjacent_writable(blocks, i, false, shown_title).map(Action::Move);
@@ -3413,6 +3689,12 @@ pub fn show_blocks(
                         ui.data_mut(|data| data.remove::<(usize, usize)>(image_boundary_id()));
                     }
                 }
+            }
+            // A finished code block is drawn in a scope, which leaves the item spacing after its
+            // card inside it as well as after it; the text field here leaves it once, so it is
+            // left again and the lines below do not move up when the caret arrives (#846, #898).
+            if matches!(block, Block::Code { .. }) {
+                ui.add_space(ui.spacing().item_spacing.y);
             }
             note_stamp(ui, blocks, i, top);
             frame_block(ui, top, outlined, t, zoom);
@@ -3564,6 +3846,10 @@ pub fn show_blocks(
             }
             if let Some(done) = out.task_set {
                 action = Some(Action::SetTask(i, done));
+            } else if let Some(edit) = out.code_edit.clone() {
+                action = code_edit_action(ui, i, edit);
+            } else if out.header_hit {
+                // The chip or Copy took the press; the caret stays where it was.
             } else if (resp.clicked() || resp.double_clicked()) && is_writable(&block) {
                 // A click on a link follows it; anywhere else it puts the caret there.
                 let link = (!contains_inline_image(&block))
@@ -3668,6 +3954,66 @@ impl Across {
         let end = if at == b.0 { b.1.min(whole) } else { whole };
         (start < end).then_some((start, end))
     }
+}
+
+/// Accept one run of paragraphs or sibling list items. A selection ending at
+/// byte zero of the following line does not include that line.
+pub(crate) fn sortable_lines(blocks: &[Block], selection: Across) -> Option<std::ops::Range<usize>> {
+    let ((start, _), (last, offset)) = selection.ends();
+    // A caret before the first visible character can already be past a
+    // tag or the opening formatting marks in the serialized text.
+    let visible_start = byte_of_caret(blocks.get(last)?, 0);
+    let end = last.checked_add(usize::from(offset > visible_start))?;
+    let lines = blocks.get(start..end)?;
+    if lines.len() < 2 {
+        return None;
+    }
+    let kind = |b: &Block| match b {
+        Block::Paragraph(..) => Some(None),
+        Block::Item { ordered, depth, task, .. } => Some(Some((*ordered, task.is_some(), *depth))),
+        _ => None,
+    };
+    let first = kind(lines.first()?)?;
+    if lines.iter().any(|b| kind(b) != Some(first)) {
+        return None;
+    }
+    // Never detach an unselected child from its parent.
+    if let (Some((_, _, depth)), Some(Block::Item { depth: next, .. })) = (first, blocks.get(end))
+        && *next > depth
+    {
+        return None;
+    }
+    Some(start..end)
+}
+
+/// Include the line break when the last item has no visible words. Across
+/// clamps to the actual byte length for text operations, while a zero offset
+/// would mean the selection stopped before the item.
+pub(crate) fn selected_line_end(block: &Block) -> usize {
+    block_text(block).len().max(byte_of_caret(block, 0) + 1)
+}
+
+/// Sort by visible words, keeping equal keys stable and list numbers in their
+/// original slots. Return the destination of each old index for layout marks.
+pub(crate) fn sort_lines(lines: &mut [Block], descending: bool) -> Vec<usize> {
+    let mut keys: Vec<_> = lines.iter().enumerate().map(|(i, b)| (i, SortKey::Words(caret_text(b).trim().to_lowercase()))).collect();
+    keys.sort_by(|a, b| a.1.compare(&b.1, descending));
+    let mut moved = vec![0; lines.len()];
+    for (new, (old, _)) in keys.into_iter().enumerate() {
+        moved[old] = new;
+    }
+    let mut destinations = moved.clone();
+    for i in 0..lines.len() {
+        while destinations[i] != i {
+            let j = destinations[i];
+            lines.swap(i, j);
+            if let Ok([Block::Item { number: a, .. }, Block::Item { number: b, .. }]) = lines.get_disjoint_mut([i, j]) {
+                std::mem::swap(a, b);
+            }
+            destinations.swap(i, j);
+        }
+    }
+    moved
 }
 
 /// The words a selection across blocks covers, a paragraph to a line.
@@ -3896,6 +4242,11 @@ enum Action {
     Select(usize, (usize, usize), (usize, usize)),
     /// Empty every cell of the picked block, which is what Delete does to a selection.
     ClearCells(usize),
+    /// Ctrl+Enter in a code block (#898): out of it to the empty line after it, made if
+    /// there is none.
+    LineAfter(usize),
+    /// A change from a code block's header row: its language, its numbers, or wrapping (#898).
+    CodeEdit(usize, crate::preview::CodeEdit),
 }
 
 /// What a pasted clipboard string should become on the page.
@@ -4100,11 +4451,11 @@ pub fn needs_our_caret(text: &str) -> bool {
 }
 
 /// A character offset turned into a byte offset in `text`, and back.
-fn byte_of(text: &str, chars: usize) -> usize {
+pub(crate) fn byte_of(text: &str, chars: usize) -> usize {
     text.char_indices().nth(chars).map(|(b, _)| b).unwrap_or(text.len())
 }
 
-fn chars_of(text: &str, byte: usize) -> usize {
+pub(crate) fn chars_of(text: &str, byte: usize) -> usize {
     text.get(..byte.min(text.len())).map(|s| s.chars().count()).unwrap_or(0)
 }
 
@@ -4118,23 +4469,30 @@ fn backspace_grapheme(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
 }
 
 // Selective override: TextEdit still handles selections, word deletion, IME and undo.
-/// How far one Tab indents a line of code (issue #898).
+/// How far one Tab indents a line of code (issue #898), unless the language says otherwise
+/// (`code_indent_unit`).
+#[cfg(test)]
 const CODE_INDENT: usize = 4;
 
-/// Tab or Shift+Tab in a code block (issue #898), on `text` with the caret at char `primary` and
+#[cfg(test)]
+fn code_tab(text: &str, primary: usize, secondary: usize, outdent: bool) -> (String, (usize, usize)) {
+    code_tab_by(text, primary, secondary, outdent, CODE_INDENT)
+}
+
+/// Tab or Shift+Tab in a code block (issue #898), indenting by `unit` spaces, on `text` with the caret at char `primary` and
 /// the other end of the selection at `secondary`. Returns the new text and the new
 /// `(primary, secondary)`.
 ///
 /// Tab with nothing selected puts spaces at the caret up to the next indent stop. Tab over a
 /// selection indents every line it touches; Shift+Tab takes up to one indent of spaces, or one
 /// tab, off the front of every line the selection or caret is on.
-fn code_tab(text: &str, primary: usize, secondary: usize, outdent: bool) -> (String, (usize, usize)) {
+fn code_tab_by(text: &str, primary: usize, secondary: usize, outdent: bool, unit: usize) -> (String, (usize, usize)) {
     let chars: Vec<char> = text.chars().collect();
     let (primary, secondary) = (primary.min(chars.len()), secondary.min(chars.len()));
     let line_start = |at: usize| chars[..at].iter().rposition(|c| *c == '\n').map_or(0, |n| n + 1);
     if !outdent && primary == secondary {
         let column = primary - line_start(primary);
-        let pad = CODE_INDENT - column % CODE_INDENT;
+        let pad = unit - column % unit;
         let mut out: String = chars[..primary].iter().collect();
         out.extend(std::iter::repeat_n(' ', pad));
         out.extend(&chars[primary..]);
@@ -4151,12 +4509,12 @@ fn code_tab(text: &str, primary: usize, secondary: usize, outdent: bool) -> (Str
     let mut changes: Vec<(usize, usize)> = Vec::new();
     for &start in starts.iter().rev() {
         if outdent {
-            let take = if out.get(start) == Some(&'\t') { 1 } else { out[start..].iter().take(CODE_INDENT).take_while(|c| **c == ' ').count() };
+            let take = if out.get(start) == Some(&'\t') { 1 } else { out[start..].iter().take(unit).take_while(|c| **c == ' ').count() };
             out.drain(start..start + take);
             changes.push((start, take));
         } else {
-            out.splice(start..start, std::iter::repeat_n(' ', CODE_INDENT));
-            changes.push((start, CODE_INDENT));
+            out.splice(start..start, std::iter::repeat_n(' ', unit));
+            changes.push((start, unit));
         }
     }
     // Indenting moves a position on by every indent put at or before it. Outdenting moves it
@@ -4477,7 +4835,7 @@ fn apply_keeping_widths(
     // Which block the action takes out, if it does (`Some` for certain; the bool says it
     // happens only when the count drops), and where the blocks it puts in start.
     let reshape = match &action {
-        Action::Split(at) => Some((None, *at + 1)),
+        Action::Split(at) | Action::LineAfter(at) => Some((None, *at + 1)),
         Action::JoinBack(at) => Some((Some((*at, true)), *at)),
         Action::Paste(at, _) => {
             // An empty line is replaced by what is pasted; otherwise it goes in after the line.
@@ -4589,6 +4947,42 @@ fn apply(action: Action, blocks: &mut Vec<Block>, caret: &mut Option<Caret>, cha
         }
         Action::Leave => {
             *caret = None;
+            changed.caret = true;
+        }
+        Action::CodeEdit(at, edit) => {
+            use notecraft_formats::markdown::{NUMBERED, code_lang};
+            if let Some(Block::Code { lang, .. }) = blocks.get_mut(at) {
+                let (numbered, language) = code_lang(lang);
+                let new = match edit {
+                    // A name the fence cannot hold is not stored, whoever asks (see the picker).
+                    crate::preview::CodeEdit::Language(new) if crate::preview::fence_language_ok(&new) => Some((numbered, new)),
+                    crate::preview::CodeEdit::Language(_) => None,
+                    crate::preview::CodeEdit::Numbered(on) => Some((on, language.to_string())),
+                    // Kept by the window, from the frame's data (see `code_edit_action`).
+                    crate::preview::CodeEdit::Wrap(_) => None,
+                };
+                if let Some((numbered, language)) = new {
+                    *lang = if numbered { format!("{NUMBERED}{language}") } else { language };
+                    changed.blocks = true;
+                }
+            }
+        }
+        Action::LineAfter(at) => {
+            let empty_next = matches!(blocks.get(at + 1), Some(Block::Paragraph(spans, _)) if spans.iter().all(|span| span.text.is_empty() && span.image.is_none()));
+            if !empty_next {
+                blocks.insert((at + 1).min(blocks.len()), Block::Paragraph(Vec::new(), Vec::new()));
+                changed.blocks = true;
+            }
+            *caret = Some(Caret {
+                block: (at + 1).min(blocks.len() - 1),
+                text: String::new(),
+                focus: true,
+                selection: (0, 0),
+                place: None,
+                cell: None,
+                span: None,
+                inline: None,
+            });
             changed.caret = true;
         }
         // Enter splits the line at the caret, the way it does in Word and OneNote: what is
@@ -4861,6 +5255,12 @@ pub(crate) fn char_under(
     if let Some(at) = char_under_drawn(ui, block, resp, pos, t, page, zoom) {
         return at;
     }
+    // Code is found in the code as it was drawn, past its header and numbers, and scrolled.
+    if matches!(block, Block::Code { .. })
+        && let Some(at) = crate::preview::drawn_code_char(ui.ctx(), resp.id, resp.rect, pos)
+    {
+        return at;
+    }
     let z = zoom.max(0.01);
     let (size, strong) = size_of(block);
     let offset = (pos - resp.rect.min) / z - egui::vec2(lead_width(block), 0.0);
@@ -5083,14 +5483,7 @@ fn lead(ui: &mut Ui, block: &Block, t: &Tokens) -> Option<bool> {
             ui.add_space(8.0 + *depth as f32 * 18.0);
             match task {
                 Some(done) => {
-                    let mut v = *done;
-                    let response = ui.checkbox(&mut v, "");
-                    let enabled = ui.is_enabled();
-                    let name = crate::tl_id!("ui.to_do_2").to_string();
-                    response.widget_info(move || egui::WidgetInfo::selected(egui::WidgetType::CheckBox, enabled, v, name.clone()));
-                    if response.changed() {
-                        ticked = Some(v);
-                    }
+                    ticked = preview::task_box(ui, block, *done, true, t);
                 }
                 None => {
                     let mark = notecraft_formats::list_style::marker(*ordered, *number, style.as_deref());
@@ -5127,6 +5520,77 @@ pub fn round_trips(format: notecraft_model::PageFormat, body: &str) -> bool {
     let (blocks, boxes) = notecraft_formats::boxes::read(format, body);
     let written = notecraft_formats::boxes::write(format, &blocks, boxes.as_deref());
     notecraft_formats::boxes::read(format, &written) == (blocks, boxes)
+}
+
+#[cfg(test)]
+mod code_keys_tests {
+    use super::{code_indent_unit, code_newline, code_tab_by};
+
+    /// Issue #898: the indent step is two spaces for YAML, JSON and Markdown, four elsewhere.
+    #[test]
+    fn the_indent_step_follows_the_language() {
+        for lang in ["yaml", "yml", "json", "md", "markdown", "123|yaml"] {
+            assert_eq!(code_indent_unit(lang), 2, "{lang}");
+        }
+        for lang in ["", "rust", "python", "123|rust", "toml"] {
+            assert_eq!(code_indent_unit(lang), 4, "{lang}");
+        }
+    }
+
+    /// CodeRabbit on #926: at a soft wrap one character place is both the end of a row and the
+    /// start of the next; which one the caret is on is kept, so Up from the second row's start
+    /// does not count as being on the first row.
+    #[test]
+    fn the_row_at_a_soft_wrap_follows_the_caret_s_side() {
+        let ctx = egui::Context::default();
+        let mut galley = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let job = egui::text::LayoutJob::simple(
+                "alpha beta gamma delta epsilon zeta eta theta".into(),
+                egui::FontId::monospace(14.0),
+                egui::Color32::WHITE,
+                120.0,
+            );
+            galley = Some(ui.fonts_mut(|f| f.layout_job(job)));
+        });
+        out.textures_delta.clear();
+        let galley = galley.expect("laid out");
+        assert!(galley.rows.len() > 2, "it wraps");
+        let start = galley.rows[0].char_count_including_newline().0;
+        let drawn = (galley.clone(), egui::Pos2::ZERO);
+        let next_row = egui::text::CCursor { index: egui::text::CharIndex(start), prefer_next_row: true };
+        let this_row = egui::text::CCursor { index: egui::text::CharIndex(start), prefer_next_row: false };
+        let text: String = galley.text().to_string();
+        assert!(!super::caret_on_edge_row(&text, next_row, Some(&drawn), false), "the start of the second row is not the first row");
+        assert!(super::caret_on_edge_row(&text, this_row, Some(&drawn), false), "the end of the first row is");
+    }
+
+    /// The step follows the language: two spaces at a time in YAML, over a caret or the lines
+    /// selected, and Shift+Tab takes two back.
+    #[test]
+    fn tab_steps_by_the_language_s_indent() {
+        let unit = code_indent_unit("yaml");
+        assert_eq!(code_tab_by("a:", 0, 0, false, unit), ("  a:".to_string(), (2, 2)));
+        assert_eq!(code_tab_by("a:\nb:", 0, 4, false, unit).0, "  a:\n  b:");
+        assert_eq!(code_tab_by("    a:", 6, 6, true, unit), ("  a:".to_string(), (4, 4)));
+    }
+
+    /// Enter keeps the line's indent, and goes one step deeper after an opening bracket or a
+    /// YAML key. What was selected is replaced.
+    #[test]
+    fn enter_keeps_the_indent_and_opens_a_bracket() {
+        let text = "fn main() {\n    let x = 1;";
+        let end = text.chars().count();
+        assert_eq!(code_newline(text, (end, end), "rust"), ("fn main() {\n    let x = 1;\n    ".to_string(), end + 5));
+        let open = "fn main() {".chars().count();
+        let (out, at) = code_newline(text, (open, open), "rust");
+        assert_eq!(out, "fn main() {\n    \n    let x = 1;");
+        assert_eq!(at, open + 5);
+        assert_eq!(code_newline("  [", (3, 3), "json"), ("  [\n    ".to_string(), 8));
+        assert_eq!(code_newline("sync:", (5, 5), "yaml"), ("sync:\n  ".to_string(), 8));
+        assert_eq!(code_newline("sync:", (5, 5), "rust"), ("sync:\n".to_string(), 6), "a colon opens nothing outside YAML");
+        assert_eq!(code_newline("  abc", (3, 5), "rust"), ("  a\n  ".to_string(), 6), "the selection goes");
+    }
 }
 
 #[cfg(test)]
@@ -6043,6 +6507,69 @@ A note to self.
             Block::Item { task, .. } => assert_eq!(task, Some(false), "a new to-do starts unticked"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn sort_selected_lines_uses_visible_boundaries_and_words() {
+        for tail in ["**Apple**", "#idea Apple"] {
+            let mut b = blocks(&format!("#idea Zulu\n\norange\n\n{tail}\n"));
+            let start = byte_of_caret(&b[2], 0);
+            assert!(start > 0);
+            let range = sortable_lines(&b, Across { from: (2, start), to: (0, 0) }).expect("two visible paragraphs");
+            assert_eq!(range, 0..2);
+            assert_eq!(sortable_lines(&b, Across { from: (0, 0), to: (2, byte_of_caret(&b[2], 1)) }), Some(0..3));
+            let mut expected = b.clone();
+            expected.swap(0, 1);
+            sort_lines(&mut b[range], false);
+            assert_eq!(b, expected, "the tag moves with Zulu but does not affect its position");
+        }
+    }
+
+    #[test]
+    fn sort_selected_lines_keeps_outside_lines_and_equal_keys() {
+        let mut b = blocks("1. Zulu\n2. pear\n3. **Apple**\n4. apple\n5. Aardvark\n");
+        let selection = Across { from: (4, 0), to: (1, 2) };
+        let range = sortable_lines(&b, selection).expect("three list items");
+        assert_eq!(range, 1..4);
+        let original = b.clone();
+        let moved = sort_lines(&mut b[range.clone()], false);
+        assert_eq!(moved, [2, 0, 1]);
+        assert_eq!(b, blocks("1. Zulu\n2. **Apple**\n3. apple\n4. pear\n5. Aardvark\n"));
+        sort_lines(&mut b[range], true);
+        assert_eq!(b, original);
+    }
+
+    #[test]
+    fn sort_selected_lines_only_sorts_items_seven_to_twenty() {
+        let list = (1..=30).rev().map(|i| format!("- fruit {i:02}\n")).collect::<String>();
+        let mut b = blocks(&list);
+        let mut expected = b.clone();
+        expected[6..20].reverse();
+        let range = sortable_lines(&b, Across { from: (6, 0), to: (19, 2) }).expect("selected bullets");
+        sort_lines(&mut b[range], false);
+        assert_eq!(b, expected);
+    }
+
+    #[test]
+    fn sort_selected_lines_distinguishes_tasks_from_bullets() {
+        let selection = Across { from: (0, 0), to: (1, 2) };
+        let mixed = blocks("- pear\n- [ ] apple\n");
+        assert_eq!(sortable_lines(&mixed, selection), None);
+        let tasks = blocks("- [x] pear\n- [ ] apple\n");
+        assert_eq!(sortable_lines(&tasks, selection), Some(0..2));
+    }
+
+    #[test]
+    fn sort_selected_lines_rejects_one_line_and_nested_children() {
+        let mut b = blocks("- pear\n- apple\n- child\n");
+        assert!(sortable_lines(&b, Across { from: (0, 0), to: (1, 0) }).is_none());
+        let selected = Across { from: (0, 1), to: (1, 1) };
+        assert_eq!(sortable_lines(&b, selected), Some(0..2));
+        if let Block::Item { depth, .. } = &mut b[2] {
+            *depth = 1;
+        }
+        assert!(sortable_lines(&b, selected).is_none());
+        assert!(sortable_lines(&b, Across { from: (0, 0), to: (2, 1) }).is_none());
     }
 
     #[test]
