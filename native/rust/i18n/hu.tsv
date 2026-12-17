@@ -333,6 +333,8 @@
 @id	ui.delete_file	Fájl törlése
 @id	ui.delete_ink	Tinta törlése
 @id	ui.delete_ink_tip	A kijelölt tinta törlése
+@id	ui.pen_properties	Toll tulajdonságai
+@id	ui.pen_properties_tip	A kijelölt tinta színének és vastagságának módosítása
 @id	ui.delete_notebook	Jegyzetfüzet törlése
 @id	ui.delete_notebook_2	Jegyzetfüzet törlése...
 @id	ui.delete_notebook_title_and_everything_inside_it	Törlöd a(z) „{title}” jegyzetfüzetet és mindent, ami benne van?
@@ -650,6 +652,7 @@
 @id	ui.open_a_notebook	Jegyzetfüzet megnyitása
 @id	ui.open_a_page_first	Előbb nyiss meg egy oldalt
 @id	ui.open_a_page_first_then_drop_files_onto_it	Előbb nyiss meg egy oldalt, aztán ejts rá fájlokat.
+@id	ui.only_pictures_can_be_dropped_here_from_other_apps_for_now	Más alkalmazásokból egyelőre csak képeket lehet ide ejteni.
 @id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	A NoteCraft bezárult az utolsó oldal megjelenítése közben, ezért nem nyitotta meg újra. A próbálkozáshoz nyisd meg az oldalt a saját szakaszából.
 @id	ui.open_attachment	Melléklet megnyitása
 @id	ui.open_every_level	Minden szint kibontása
@@ -1866,6 +1869,9 @@
 @id	ui.version_with_files	tinta és fájlok: {count}
 @id	ui.scratch_out	Tinta törlése firkáló mozdulattal
 @id	ui.scratch_out_tip	Firkálj gyorsan oda-vissza a rajzolt tintán, hogy kiradírozd. A tinta nélküli helyre húzott, vagy nem egyértelműen törlő firka tintaként marad.
+@id	ui.low_latency_drawing	Alacsony késleltetésű rajzolás
+@id	ui.low_latency_drawing_desc	Kikapcsolja a függőleges szinkronizálást, így a tinta szorosabban követi a tollat, és egyes kijelzőkön a mutató is egyenletesen mozog. A kép szakadozhat. A NoteCraft következő indításától érvényes.
+@id	ui.applies_at_the_next_start	A NoteCraft következő indításától érvényes
 @id	ui.centre_the_page	Az oldal középre helyezése
 @id	ui.centre_the_page_tip	Széles ablakban az oldal középen áll. Kapcsold ki, hogy a bal szél közelében kezdődjön. A papírmérettel rendelkező oldal középen marad.
 @id	ui.fit_the_date_box	A dátummező méretre igazítása
@@ -2457,3 +2463,15 @@
 @id	ribbon_custom.panning_hand	Mozgatókéz
 @id	ribbon_custom.undo_stroke	Vonás visszavonása
 @id	ribbon_custom.redo_stroke	Vonás ismétlése
+@id	ui.crop	Körülvágás
+@id	ui.crop_title	Kép körülvágása
+@id	ui.crop_apply	Alkalmazás
+@id	ui.crop_start_over	Újrakezdés
+@id	ui.crop_reset	Körülvágás visszaállítása
+@id	ui.crop_hint	Húzza a fogópontot vagy a kijelölést. A Tab fogópontot vált. A nyilak 1 képponttal, a Shift billentyűvel együtt 10 képponttal mozgatnak. Az Enter alkalmazza, az Esc megszakítja a műveletet.
+@id	ui.crop_read_error	A képfájl nem olvasható.
+@id	ui.crop_format	PNG, JPEG, GIF és WebP formátumú képek vághatók körül.
+@id	ui.crop_changed	A kép megváltozott.
+@id	ui.crop_no_original	Az eredeti kép nem érhető el.
+@id	ui.crop_restored	Az eredeti kép visszaállítva
+@id	ui.crop_done	Kép körülvágva

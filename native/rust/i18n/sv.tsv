@@ -333,6 +333,8 @@
 @id	ui.delete_file	Ta bort fil
 @id	ui.delete_ink	Ta bort pennanteckningar
 @id	ui.delete_ink_tip	Ta bort de markerade pennanteckningarna
+@id	ui.pen_properties	Pennegenskaper
+@id	ui.pen_properties_tip	Ändra färg och tjocklek på den markerade pennanteckningen
 @id	ui.delete_notebook	Ta bort anteckningsbok
 @id	ui.delete_notebook_2	Ta bort anteckningsbok...
 @id	ui.delete_notebook_title_and_everything_inside_it	Vill du ta bort anteckningsboken "{title}" och allt den innehåller?
@@ -650,6 +652,7 @@
 @id	ui.open_a_notebook	Öppna en anteckningsbok
 @id	ui.open_a_page_first	Öppna en sida först
 @id	ui.open_a_page_first_then_drop_files_onto_it	Öppna en sida först och släpp sedan filer på den.
+@id	ui.only_pictures_can_be_dropped_here_from_other_apps_for_now	Från andra appar kan bara bilder släppas här än så länge.
 @id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	NoteCraft stängdes medan den senaste sidan visades, så den öppnades inte igen. Öppna den från dess avsnitt för att försöka igen.
 @id	ui.open_attachment	Öppna bifogad fil
 @id	ui.open_every_level	Öppna alla nivåer
@@ -1866,6 +1869,9 @@
 @id	ui.version_with_files	pennanteckningar och filer: {count}
 @id	ui.scratch_out	Sudda pennanteckningar med en överstrykningsgest
 @id	ui.scratch_out_tip	Klottra snabbt fram och tillbaka över pennanteckningar du ritat för att sudda ut dem. Ett klotter som inte täcker några pennanteckningar, eller som inte tydligt är en överstrykning, blir kvar som pennanteckning.
+@id	ui.low_latency_drawing	Ritning med låg fördröjning
+@id	ui.low_latency_drawing_desc	Stänger av vertikal synkronisering så att bläcket följer pennan närmare och pekaren förblir jämn på vissa skärmar. Bilden kan slitas. Gäller nästa gång NoteCraft startar.
+@id	ui.applies_at_the_next_start	Gäller nästa gång NoteCraft startar
 @id	ui.centre_the_page	Centrera sidan
 @id	ui.centre_the_page_tip	I ett brett fönster placeras sidan i mitten. Stäng av detta för att börja den nära vänsterkanten. En sida med en pappersstorlek förblir centrerad.
 @id	ui.fit_the_date_box	Anpassa datumrutan
@@ -2457,3 +2463,15 @@
 @id	ribbon_custom.panning_hand	Panoreringshand
 @id	ribbon_custom.undo_stroke	Ångra drag
 @id	ribbon_custom.redo_stroke	Gör om drag
+@id	ui.crop	Beskär
+@id	ui.crop_title	Beskär bild
+@id	ui.crop_apply	Använd
+@id	ui.crop_start_over	Börja om
+@id	ui.crop_reset	Återställ beskärning
+@id	ui.crop_hint	Dra ett handtag eller markeringen. Tab växlar handtag. Piltangenterna flyttar 1 pixel, med Skift 10 pixlar. Retur bekräftar och Esc avbryter.
+@id	ui.crop_read_error	Det gick inte att läsa bildfilen.
+@id	ui.crop_format	Du kan beskära bilder i formaten PNG, JPEG, GIF och WebP.
+@id	ui.crop_changed	Bilden har ändrats.
+@id	ui.crop_no_original	Originalbilden är inte tillgänglig.
+@id	ui.crop_restored	Originalbilden har återställts
+@id	ui.crop_done	Bilden har beskurits

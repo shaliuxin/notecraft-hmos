@@ -65,6 +65,25 @@ built by the Packaging workflow. What it does not do yet, each said in the windo
 - **The system clipboard holds text and HTML** (issue #671), through the Java activity. Pictures
   can be pasted from it, not copied to it. Ctrl shortcuts from a hardware keyboard depend on the
   vendored winit's modifier report, which was not tried on a device.
+- **Pictures can be dragged in from other apps**, such as a screenshot's preview or a picture
+  in a browser or gallery, on a tablet's split screen or in a floating window. They go in after
+  the caret's line. The egui app and the Kotlin app both take them. Only pictures of the kinds
+  the page shows (PNG, JPEG, GIF, WebP, BMP, SVG, JPEG XL) go in; dropped text or any other file
+  says "Only pictures can be dropped here from other apps for now." The egui app knows a picture
+  by its name's extension, or else its type, so a file of another kind named like a picture goes
+  in as one. The Kotlin app knows one only by its type, so a picture whose source gives it no
+  image type is refused, and it shows an SVG as a placeholder, since it cannot draw one. A page
+  that opens read only, or a drop over the File screen or a dialog, takes nothing; in the egui
+  app a drop is for the page open when it landed, and it is refused if another page is open by
+  the time its copies are made. The placing of the pictures is unit tested in both apps, and
+  the egui app's refusals are too; the Kotlin app's refusal of a read only page is not. On
+  2026-12-15 both pre-review x86_64 APKs ran on an Android 15 tablet emulator: a picture
+  dragged from an app in a floating window went in after the caret's line and into the page's
+  folder, dragged text showed that message and left the page as it was, and in the Kotlin app
+  Undo took the picture out. The same day the owner installed an arm64 test build of the egui
+  app beside the installed one on a Huawei MatePad 11.5, the tablet the request came from, and
+  a screenshot dragged from its own preview went onto the page. The updated builds, the Kotlin app, and other devices
+  are not tried on hardware. HarmonyOS NEXT does not run Android apps, so it gets none of this.
 - **The soft keyboard composes** (issue #672): suggestions, autocorrect and conversion go through
   `InputView`'s input connection. Checked with Gboard on the emulator for Latin text; no CJK input
   method, swipe typing or physical phone has been tried. The keyboard does not capitalize sentence
@@ -85,6 +104,7 @@ browser build has not been tried on a physical phone.
 ## Product
 
 - **Sorting selected lines.** Right-click two or more paragraphs or sibling list items in one note container and choose **Sort Ascending** or **Sort Descending**. Sorting ignores case, keeps equal entries in order and moves whole lines with their formatting. Ending the selection at the start of the next line leaves that line out. Mixed paragraph and list selections, changes of list type or depth, and selections that would separate a parent from its children are unsupported.
+- **Crop a picture.** Right-click a standalone pasted or inserted picture and choose **Crop**. Drag an edge, corner or the selection. Tab cycles through handles, arrow keys move one pixel and Shift moves ten. Press Enter or click the blank area around the picture in the crop canvas to apply, or press Escape to cancel. The page links only that placement to a new PNG. The original attachment stays in the page folder, so cropping does not remove sensitive content from a shared notebook. **Reset Crop** uses the editing profile's saved reference and requires the original file in the same page folder. Animated images produce a still frame. SVG pictures cannot be cropped.
 - **Dictation needs real speech and device acceptance.** The desktop packages and the
   `voice` source build support reviewed text insertion through a local whisper-cli/model.
   Real recognition, device permissions/disconnects, and Windows/macOS voice paths
@@ -602,7 +622,14 @@ browser build has not been tried on a physical phone.
   been read. Search finds those words like a picture's; the result
   says "In handwriting", and opening it outlines the lines on the page and scrolls to them.
   Pages are read when they are opened (or by `ocr.refresh`), so handwriting on a page not opened
-  since OCR was set up is not found yet. The recogniser reads printed Latin-alphabet text, so
+  since OCR was set up is not found yet. Text read from a picture follows the same rule: once the
+  picture's file is replaced, search, the outlines and Convert permanently ignore the old text
+  until the new picture is read. Search and the outlines can miss a replacement that has the same
+  size and modification time as the old file; Convert permanently reads the file itself and does
+  not. A picture or drawing that cannot be read does not stop the rest of its page, but the window
+  says only that a read failed; `ocr.refresh` and the log name which ones. Models that do not load
+  stop the whole read, and the error is about the models. Copy Text from Picture still gives no text for a printout when one of its pages cannot be
+  read. The recogniser reads printed Latin-alphabet text, so
   handwriting is found less reliably than print, and other scripts not at all.
 - **Document previews** (issue #305) show a PDF attachment's pages in the code view, and a DOCX,
   XLSX or PPTX attachment's when LibreOffice is installed (it turns the document into a PDF in a
@@ -669,7 +696,10 @@ browser build has not been tried on a physical phone.
   ellipse, circle, diamond, triangle and star - drawn by dragging out the two corners they
   sit between. A drawn shape is ink like any other stroke, so the eraser, Select and Undo
   Stroke all work on it; with a shape still in hand, a click without a drag picks up the ink
-  under it, and a new pen colour or thickness then restyles it (issue #867). Shapes have no
+  under it, and a new pen colour or thickness then restyles it (issue #867). Ink picked up with
+  Select or the lasso has Delete ink and Pen Properties beside it, a thickness and a colour for
+  all of it that keep each stroke's own kind of pen (issue #968); OneNote's Cut, Copy, Paste and
+  Arrange are not on that bar. Shapes have no
   fill, line style or arrowhead options yet; it is not kept as a shape that can be turned back into a perfect
   circle later, and the file does not say which shape it was.
   The window also switches by itself, as OneNote does: a pen that touches the page while the
@@ -915,6 +945,18 @@ browser build has not been tried on a physical phone.
   when that build succeeds. macOS, FreeBSD and Android get far less hands-on use than Windows and Linux.
 - **Coverage is 87.8% of lines** (measured 2026-10-17); window start-up and `app.rs` are the weakest.
 - **Control key file permissions on Windows** rely on the user folder's access rules.
+- **OpenGL on Windows opens with the system's title bar** (issue #805). On an Intel HD Graphics
+  5500 with its 2015 driver, a window drawing its own title bar was drawn about 20 points below
+  where it took clicks, under a black band. When `craft-gpu` plans OpenGL (no usable DirectX 12
+  card, or `WGPU_BACKEND=gl`), the window opens with the system's frame for that run. Checked
+  here on a newer Intel driver with `WGPU_BACKEND=gl`, which does not show the fault itself; not
+  checked on the reporter's machine. Changing the frame after the window is drawn with OpenGL
+  leaves the same black band, so it is decided before the window exists.
+- **Low-latency drawing** (File > Options > Pen and input, issue #949) turns vertical sync off
+  from the next start, for a pointer that stuttered outside a focused NoteCraft on an NVIDIA
+  card with G-SYNC and a 144 Hz screen, as PhotoCraft's same option did. Off by default, since
+  the picture may tear; `NOTECRAFT_PRESENT_MODE` (`vsync` or `novsync`) overrides it. Not checked
+  on such a display, and frames are not capped while it is on.
 - **Large pages and attachments** are capped but not load tested.
 - **Crashes on one Windows PC are unexplained.** A release build was reported to crash several
   times on a Windows machine with AMD graphics. It was not reproduced: about fifteen runs under

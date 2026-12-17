@@ -1524,17 +1524,6 @@ fn pump(h: &mut Harness<'_, NoteCraftApp>) {
     h.step();
 }
 
-/// Steps until pictures loaded in the background have arrived.
-///
-/// It steps frames rather than calling `Harness::run`, which gives up when a window asks
-/// to be repainted more than a few times. A page with unsaved changes asks for exactly
-/// that until its autosave fires, so any test that had typed, drawn or inserted anything
-/// tripped over `run` - four of them did, on four separate days, each looking like a
-/// flake because it passed when run alone. Not calling `run` here is what stops the fifth.
-///
-/// Background work gets up to half a second. When the page is saved and egui has stopped asking
-/// for repaints, two quiet frames plus a short grace period are enough; do not spend the full
-/// timeout after every interaction. The deadline remains a cap for slow image loads and saves.
 /// Steps the window until it asks for no more repaints (the work it waits on finishes on its own).
 fn wait_until_quiet(h: &mut Harness<'_, NoteCraftApp>) {
     // A clock deadline, as settle uses: the window keeps stepping while it asks for repaints, and only a
@@ -1557,36 +1546,41 @@ fn wait_until_quiet(h: &mut Harness<'_, NoteCraftApp>) {
 /// settles to the full half second (issue #397).
 const POLLING: Duration = Duration::from_millis(100);
 
-/// Whether the window is still busy: work it polls for, a repaint it asked for at once, or a
-/// picture still loading. Unsaved changes alone are not work until autosave starts the save,
-/// which then polls.
-fn busy(h: &Harness<'_, NoteCraftApp>) -> bool {
-    let next = h.output().viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-    next <= POLLING || h.ctx.requested_repaint_last_pass() || h.ctx.has_pending_images()
-}
-
+/// Process input and immediate repaints before sleeping. Waiting between layout passes
+/// is particularly expensive on hosted Macs, where a 20 ms sleep can take 100 ms.
+/// Keep the quiet interval for background images and the deadline for continuous
+/// repaint requests (for example, an unsaved page). Harness::run gives up on those.
 fn settle(h: &mut Harness<'_, NoteCraftApp>) {
     const BACKGROUND: Duration = Duration::from_millis(500);
     const QUIET: Duration = Duration::from_millis(40);
-    let start = std::time::Instant::now();
-    let deadline = start + BACKGROUND;
+    let deadline = std::time::Instant::now() + BACKGROUND;
     let mut quiet_since = None;
-    for _ in 0..25 {
+    let mut immediate_frames = 0;
+    loop {
         pump(h);
         let now = std::time::Instant::now();
-        let background_active = busy(h);
-        if background_active {
-            quiet_since = None;
-        } else if quiet_since.is_some_and(|quiet: std::time::Instant| now.duration_since(quiet) >= QUIET) {
-            break;
-        } else if quiet_since.is_none() {
-            quiet_since = Some(now);
-        }
         let left = deadline.saturating_duration_since(now);
         if left.is_zero() {
             break;
         }
-        std::thread::sleep(left.min(Duration::from_millis(20)));
+        let next = h.output().viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        let immediate = next.is_zero() || h.ctx.requested_repaint_last_pass();
+        if immediate || next <= POLLING || h.ctx.has_pending_images() {
+            quiet_since = None;
+            // Bound the burst so a continuously animating window still yields to workers.
+            if immediate && immediate_frames < 4 {
+                immediate_frames += 1;
+                continue;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(20)));
+        } else {
+            let since = *quiet_since.get_or_insert(now);
+            let remaining = QUIET.saturating_sub(now.duration_since(since));
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(remaining));
+        }
     }
     pump(h);
 }
@@ -29451,4 +29445,68 @@ fn a_cell_selection_cannot_leak_to_a_later_paragraph() {
     settle(&mut h);
     let body = h.state().body().expect("body");
     assert!(body.contains("Two") && !body.contains("One") && body.contains("After"), "{body}");
+}
+
+/// Issue #968: ink picked up offered only Delete ink, where OneNote offers Pen Properties, a
+/// thickness and a colour for the ink in hand. The bar beside held ink now has Pen Properties,
+/// and what is picked there changes the held strokes, keeping each one's kind of pen.
+#[test]
+fn pen_properties_beside_held_ink_change_its_colour_and_thickness() {
+    let (_t, app, s) = sample_app("ui-held-pen-properties");
+    let mut h = sized_harness(app, LIGHT, egui::vec2(2000.0, 900.0));
+    h.run();
+    ask(&mut h, "ui.open", json!({"path": s.md_page.to_string_lossy()})).expect("open");
+    settle(&mut h);
+    let ink = |h: &mut Harness<'_, NoteCraftApp>| ask(h, "ui.inspect", json!({})).expect("inspect")["ink"].clone();
+    h.get_by_label("Draw").click();
+    settle(&mut h);
+    h.get_by_label("Line").click();
+    settle(&mut h);
+    ask(&mut h, "ui.press", json!({"x": 600, "y": 420})).expect("press");
+    settle(&mut h);
+    ask(&mut h, "ui.move", json!({"x": 800, "y": 420})).expect("drag");
+    settle(&mut h);
+    ask(&mut h, "ui.release", json!({"x": 800, "y": 420})).expect("let go");
+    settle(&mut h);
+    let drawn = ink(&mut h);
+    assert_eq!(drawn["strokeColours"], json!(["#202020"]), "one black line: {drawn}");
+    // Draw > Select, and a click on the line picks it up.
+    h.get_by_label("Select").click();
+    settle(&mut h);
+    ask(&mut h, "ui.click", json!({"x": 700, "y": 420})).expect("pick the line up");
+    settle(&mut h);
+    assert_eq!(ink(&mut h)["holding"], json!(1), "the line is held");
+
+    h.get_by_label("Pen Properties").click();
+    settle(&mut h);
+    review(&mut h, "held_ink_pen_properties");
+    h.get_by_label("red #d02121").click();
+    settle(&mut h);
+    h.get_by_label("6.0 pt").click();
+    settle(&mut h);
+    let after = ink(&mut h);
+    assert_eq!(after["strokeColours"], json!(["#d02121"]), "the held line is red now: {after}");
+    assert_eq!(after["strokeWidths"], json!([6.0]), "and 6 pt thick: {after}");
+    assert_eq!(after["holding"], json!(1), "and still held, to change again: {after}");
+    assert_eq!(after["colour"], json!("#202020"), "the pen on the rack is not changed by it: {after}");
+}
+
+/// Issue #949: File > Options > Pen and input has Low-latency drawing, off by default; turned on,
+/// it is kept in the settings for the next start, which opens the window without vertical sync.
+#[test]
+fn low_latency_drawing_is_an_option_kept_for_the_next_start() {
+    let (t, mut app, s) = sample_app("ui-low-latency");
+    app.open_path(&s.md_page.to_string_lossy());
+    let mut h = harness(app, LIGHT);
+    settle(&mut h);
+    open_options(&mut h, "Pen and input");
+    let settings = || std::fs::read_to_string(t.path().join("settings.toml")).unwrap_or_default();
+    assert!(!settings().contains("low_latency_drawing = \"true\""), "off by default");
+    h.get_by_label("Low-latency drawing").click();
+    settle(&mut h);
+    assert!(settings().contains("low_latency_drawing = \"true\""), "{}", settings());
+    assert_eq!(look_at(&mut h)["status"]["text"].as_str(), Some("Applies the next time NoteCraft starts"));
+    h.get_by_label("Low-latency drawing").click();
+    settle(&mut h);
+    assert!(settings().contains("low_latency_drawing = \"false\""), "and off again: {}", settings());
 }

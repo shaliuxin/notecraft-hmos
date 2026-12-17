@@ -333,6 +333,8 @@
 @id	ui.delete_file	Usuń plik
 @id	ui.delete_ink	Usuń pismo odręczne
 @id	ui.delete_ink_tip	Usuń zaznaczone pismo odręczne
+@id	ui.pen_properties	Właściwości pióra
+@id	ui.pen_properties_tip	Zmień kolor i grubość zaznaczonego atramentu
 @id	ui.delete_notebook	Usuń notatnik
 @id	ui.delete_notebook_2	Usuń notatnik...
 @id	ui.delete_notebook_title_and_everything_inside_it	Usunąć notatnik „{title}” i całą jego zawartość?
@@ -650,6 +652,7 @@
 @id	ui.open_a_notebook	Otwórz notatnik
 @id	ui.open_a_page_first	Najpierw otwórz stronę
 @id	ui.open_a_page_first_then_drop_files_onto_it	Najpierw otwórz stronę, a następnie upuść na nią pliki.
+@id	ui.only_pictures_can_be_dropped_here_from_other_apps_for_now	Na razie z innych aplikacji można tu upuszczać tylko obrazy.
 @id	ui.notecraft_closed_while_showing_the_last_page_so_it_was_not_reopened	NoteCraft zamknął się podczas wyświetlania ostatniej strony, więc nie została ponownie otwarta. Otwórz ją z jej sekcji, aby spróbować ponownie.
 @id	ui.open_attachment	Otwórz załącznik
 @id	ui.open_every_level	Rozwiń wszystkie poziomy
@@ -1866,6 +1869,9 @@
 @id	ui.version_with_files	pismo odręczne i pliki: {count}
 @id	ui.scratch_out	Wymazuj pismo odręczne gestem zamazywania
 @id	ui.scratch_out_tip	Szybko zamaż ruchem tam i z powrotem narysowane pismo odręczne, aby je wymazać. Bazgranie w pustym miejscu lub gest niebędący wyraźnym zamazywaniem pozostanie jako pismo odręczne.
+@id	ui.low_latency_drawing	Rysowanie z małym opóźnieniem
+@id	ui.low_latency_drawing_desc	Wyłącza synchronizację pionową, dzięki czemu atrament dokładniej podąża za piórem, a wskaźnik na niektórych ekranach porusza się płynnie. Obraz może się rwać. Działa od następnego uruchomienia NoteCraft.
+@id	ui.applies_at_the_next_start	Działa od następnego uruchomienia NoteCraft
 @id	ui.centre_the_page	Wyśrodkuj stronę
 @id	ui.centre_the_page_tip	W szerokim oknie strona jest wyświetlana na środku. Wyłącz tę opcję, aby zaczynać ją przy lewej krawędzi. Strona o określonym formacie papieru pozostaje wyśrodkowana.
 @id	ui.fit_the_date_box	Dopasuj ramkę daty
@@ -2457,3 +2463,15 @@
 @id	ribbon_custom.panning_hand	Rączka do przesuwania
 @id	ribbon_custom.undo_stroke	Cofnij pociągnięcie
 @id	ribbon_custom.redo_stroke	Ponów pociągnięcie
+@id	ui.crop	Przytnij
+@id	ui.crop_title	Przytnij obraz
+@id	ui.crop_apply	Zastosuj
+@id	ui.crop_start_over	Zacznij od nowa
+@id	ui.crop_reset	Resetuj przycięcie
+@id	ui.crop_hint	Przeciągnij uchwyt lub zaznaczenie. Tab zmienia uchwyt. Strzałki przesuwają o 1 piksel, a z klawiszem Shift o 10 pikseli. Enter zatwierdza, Esc anuluje.
+@id	ui.crop_read_error	Nie można odczytać pliku obrazu.
+@id	ui.crop_format	Można przycinać obrazy PNG, JPEG, GIF i WebP.
+@id	ui.crop_changed	Obraz uległ zmianie.
+@id	ui.crop_no_original	Oryginalny obraz jest niedostępny.
+@id	ui.crop_restored	Przywrócono oryginalny obraz
+@id	ui.crop_done	Przycięto obraz

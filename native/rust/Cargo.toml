@@ -7,7 +7,7 @@ resolver = "3"
 # v0.0.34 升级：crates/store 新增依赖 notecraft-search、crates/import 新增依赖
 # notecraft-onenote（都在 OHOS 构建图里），故 search/onenote 必须入列；
 # notecraft-mcp 仅被 apps/notecraft-cli（非成员）引用，不入列。
-# v0.0.35 升级核验：上游新增 crates/core、ui-desktop、ui-touch、ui-mobile 与
+# v0.0.35/0.0.37 升级核验：上游新增 crates/core、ui-desktop、ui-touch、ui-mobile 与
 # apps/notecraft-touch 均为 README-only 占位目录（无 Cargo.toml，上游已 exclude），
 # OHOS 构建图无新成员，显式列表不变。
 members = [
@@ -36,7 +36,7 @@ default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "cr
 exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint", "crates/core", "crates/ui-desktop", "crates/ui-touch", "crates/ui-mobile", "apps/notecraft-touch"]
 
 [workspace.package]
-version = "0.0.35"
+version = "0.0.37"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -177,7 +177,7 @@ debug = 0
 # 不约束本适配层（它需要 unsafe extern "C" 与 from_raw_parts）。
 [package]
 name = "notecraft-hmos"
-version = "0.0.35"
+version = "0.0.37"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
