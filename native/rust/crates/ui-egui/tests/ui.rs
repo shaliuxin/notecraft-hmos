@@ -2543,6 +2543,41 @@ fn search_results_dismiss_when_clicking_the_ribbon() {
     assert!(h.query_all_by_label("Pictures").count() > 0, "the same click reaches the ribbon tab");
 }
 
+/// Issue #1000: a click on the ribbon must not take the text caret away. The arrow keys have to
+/// keep moving it from the same place, without a second click in the page.
+#[test]
+fn ribbon_click_keeps_the_caret_for_arrow_keys() {
+    let (_t, mut app, s) = sample_app("ui-ribbon-caret");
+    app.open_path(&s.md_page.to_string_lossy());
+    let mut h = harness(app, LIGHT);
+    settle(&mut h);
+    ask(&mut h, "ui.caret", json!({"block": 1})).expect("caret");
+    ask(&mut h, "ui.key", json!({"key": "Home"})).expect("home");
+    let at = |h: &mut Harness<'_, NoteCraftApp>| ask(h, "ui.inspect", json!({})).expect("inspect")["page"]["caret"]["at"].as_u64();
+
+    // Control: with no ribbon click, the arrow key moves the caret.
+    let start = at(&mut h).expect("a caret to start from");
+    ask(&mut h, "ui.key", json!({"key": "ArrowRight"})).expect("arrow");
+    pump(&mut h);
+    let moved = at(&mut h).expect("caret after the arrow");
+    assert_ne!(moved, start, "control: the arrow key moves the caret when the page has it");
+
+    // Put the caret back, click a ribbon control, then press the arrow again. The Bold button is
+    // the comparison the issue names: it keeps the caret, so the same check must pass for it.
+    for control in ["Bold", "Insert"] {
+        ask(&mut h, "ui.caret", json!({"block": 1})).expect("caret again");
+        ask(&mut h, "ui.key", json!({"key": "Home"})).expect("home again");
+        let before = at(&mut h).expect("caret before the ribbon click");
+        h.get_by_label(control).click();
+        settle(&mut h);
+        ask(&mut h, "ui.key", json!({"key": "ArrowRight"})).expect("arrow after the ribbon");
+        pump(&mut h);
+        let after = at(&mut h);
+        assert!(after.is_some(), "{control}: the ribbon click hid the caret, so the arrow had nothing to move: {after:?}");
+        assert_ne!(after, Some(before), "{control}: the arrow key moves the caret after a ribbon click");
+    }
+}
+
 #[test]
 fn search_results_dismiss_when_opening_another_page() {
     let (_t, app, s) = sample_app("ui-search-navigation");
@@ -3087,6 +3122,44 @@ fn a_table_pasted_from_another_app_lands_as_a_table() {
     let pipes = body.lines().filter(|l| l.starts_with('|')).count();
     assert!(pipes >= 3, "the page has a table in it:\n{body}");
     assert!(body.contains("test"), "with the cells that were copied:\n{body}");
+}
+
+/// Markdown copied as plain text, as the copy button of a chat assistant leaves it, lands as
+/// a heading, a nested list and a code block in either page format, and the page file says so.
+#[test]
+fn markdown_pasted_as_plain_text_lands_formatted_in_both_page_formats() {
+    use notecraft_formats::Block;
+    let clip = "## Steps\r\n\r\n1. Build it\r\n   - on Linux\r\n2. Run it\r\n\r\n```sh\r\ncargo run\r\n```\r\n";
+    for html in [false, true] {
+        let (_t, mut app, s) = sample_app("ui-paste-markdown");
+        let page = if html { &s.html_page } else { &s.md_page };
+        app.open_path(&page.to_string_lossy());
+        let mut h = harness(app, LIGHT);
+        settle(&mut h);
+        ask(&mut h, "ui.caret", json!({"block": 1})).expect("caret");
+        pump(&mut h);
+        ask(&mut h, "ui.paste", json!({"text": clip})).expect("paste");
+        pump(&mut h);
+        pump(&mut h);
+        let blocks = h.state().editor_blocks().to_vec();
+        assert!(
+            blocks
+                .iter()
+                .any(|b| matches!(b, Block::Heading { level: 2, spans, .. } if spans.iter().map(|s| s.text.as_str()).collect::<String>() == "Steps")),
+            "html {html}: a heading, not `## Steps`: {blocks:?}"
+        );
+        assert!(blocks.iter().any(|b| matches!(b, Block::Item { ordered: false, depth: 1, .. })), "html {html}: the nested item: {blocks:?}");
+        assert!(
+            blocks.iter().any(|b| matches!(b, Block::Code { lang, text, .. } if lang == "sh" && text == "cargo run")),
+            "html {html}: the code block: {blocks:?}"
+        );
+        let body = h.state().body().unwrap_or_default().to_string();
+        if html {
+            assert!(body.contains("<h2>") && !body.contains("## Steps"), "the HTML page holds a heading:\n{body}");
+        } else {
+            assert!(body.lines().any(|l| l == "## Steps") && body.contains("```sh\ncargo run\n```"), "the Markdown page holds them:\n{body}");
+        }
+    }
 }
 
 /// Writing in an Arabic line: the caret is NoteCraft's own there, so a click lands on the
@@ -12064,6 +12137,34 @@ fn rendered_picture_rect(h: &Harness<'_, NoteCraftApp>, block: usize) -> egui::R
         .find(|(at, _, kind)| *at == block && kind == "image")
         .expect("rendered picture")
         .1
+}
+
+#[test]
+fn picture_menu_after_scrolling_past_the_first_screen() {
+    let (_t, mut app, s) = sample_app("ui-scrolled-picture-menu");
+    let md = s.md_page.to_string_lossy().to_string();
+    app.open_path(&md);
+    let mut h = sized_harness(app, LIGHT, egui::vec2(1400.0, 800.0));
+    settle(&mut h);
+    let body = "First\n\n<img src=\"assets/koala.png\" alt=\"one\" width=\"300\" height=\"100\">\n\nSecond\n\n<img src=\"assets/koala.png\" alt=\"two\" width=\"300\" height=\"100\">\n";
+    ask(&mut h, "engine.execute", json!({"command": "page.save", "params": {"path": md, "body": body}})).expect("save");
+    ask(&mut h, "engine.execute", json!({"command": "page.containers", "params": {"path": md, "boxes": "0,0,320,2; 0,1400,320,2"}})).expect("boxes");
+    ask(&mut h, "ui.open", json!({"path": md})).expect("open");
+    settle(&mut h);
+    let page = h.state().page_rect().expect("page");
+    let first = rendered_picture_rect(&h, 1).center();
+    ask(&mut h, "ui.move", json!({"x": first.x, "y": first.y})).expect("move onto paper");
+    settle(&mut h);
+    for _ in 0..4 {
+        ask(&mut h, "ui.scroll", json!({"y": -300.0})).expect("scroll down");
+        settle(&mut h);
+    }
+    let second = rendered_picture_rect(&h, 3).center();
+    assert!(page.contains(second), "the lower picture must be in view: {second:?} in {page:?}");
+    assert!(first.y - rendered_picture_rect(&h, 1).center().y > page.height());
+    ask(&mut h, "ui.click", json!({"x": second.x, "y": second.y, "button": "right"})).expect("right-click");
+    settle(&mut h);
+    h.get_by_label("Crop");
 }
 
 #[test]
@@ -29509,4 +29610,180 @@ fn low_latency_drawing_is_an_option_kept_for_the_next_start() {
     h.get_by_label("Low-latency drawing").click();
     settle(&mut h);
     assert!(settings().contains("low_latency_drawing = \"false\""), "and off again: {}", settings());
+}
+
+/// Issue #1027: Home > Styles > More Styles has Edit Styles... right before Clear formatting,
+/// allowing preset switching (Default, OneNote, Custom, user presets) and global/notebook apply.
+#[test]
+fn edit_styles_opens_from_more_styles_and_applies_presets() {
+    let (t, mut app, s) = sample_app("ui-edit-styles");
+    app.open_path(&s.md_page.to_string_lossy());
+    let mut h = sized_harness(app, LIGHT, egui::vec2(1400.0, 760.0));
+    settle(&mut h);
+
+    h.get_by_label("More styles").click();
+    h.run_steps(2);
+    // Edit Styles... appears immediately before Clear formatting.
+    let edit_btn = h.get_by_label("Edit Styles...");
+    let clear_btn = h.get_all_by_label("Clear formatting").last().expect("Clear formatting row");
+    assert!(
+        edit_btn.rect().top() < clear_btn.rect().top(),
+        "Edit Styles... ({:?}) should be above Clear formatting ({:?})",
+        edit_btn.rect(),
+        clear_btn.rect()
+    );
+    edit_btn.click();
+    h.run_steps(2);
+
+    // Switch preset to OneNote and apply globally.
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Preset").click();
+    h.run_steps(2);
+    h.get_by_label("OneNote").click();
+    h.run_steps(2);
+    h.get_by_label("Apply Globally").click();
+    settle(&mut h);
+
+    let saved = notecraft_store::Settings::at(t.path().join("settings.toml"));
+    let (preset_id, styles) = saved.active_styles().expect("global active styles");
+    assert_eq!(preset_id.as_deref(), Some("onenote"));
+    assert_eq!(styles, notecraft_model::StyleSet::onenote());
+}
+
+#[test]
+fn edit_styles_keeps_queued_paste_in_the_preset_dialog() {
+    let (_t, mut app, s) = sample_app("ui-edit-styles-paste");
+    app.open_path(&s.md_page.to_string_lossy());
+    let board = MemoryBoard::new();
+    let mut h = sized_harness(app.with_clipboard(Box::new(board.clone())), LIGHT, egui::vec2(1400.0, 760.0));
+    settle(&mut h);
+    ask(&mut h, "ui.caret", json!({"block": 0})).expect("page caret");
+    settle(&mut h);
+    let before = h.state().body().expect("page body").to_owned();
+    h.get_by_label("More styles").click();
+    h.run_steps(2);
+    h.get_by_label("Edit Styles...").click();
+    h.run_steps(2);
+    h.get_by_label("Save Preset...").click();
+    h.run_steps(2);
+    let field = h
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .find(|node| node.value().is_some_and(|value| value.starts_with("user_preset_")))
+        .expect("preset name field");
+    field.click();
+    settle(&mut h);
+    board.put_text("style-clipboard-test");
+    h.state_mut().queue_keyboard_paste();
+    settle(&mut h);
+    assert_eq!(h.state().body().expect("page body"), before);
+    assert!(
+        h.get_all_by_role(egui::accesskit::Role::TextInput)
+            .any(|node| { node.value().is_some_and(|value| value.matches("style-clipboard-test").count() == 1) })
+    );
+}
+
+#[test]
+fn edit_styles_can_retry_a_global_write_without_losing_the_draft() {
+    let (t, mut app, s) = sample_app("ui-edit-styles-retry");
+    app.open_path(&s.md_page.to_string_lossy());
+    let mut h = sized_harness(app, LIGHT, egui::vec2(1400.0, 760.0));
+    settle(&mut h);
+    h.get_by_label("More styles").click();
+    h.run_steps(2);
+    h.get_by_label("Edit Styles...").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Preset").click();
+    h.run_steps(2);
+    h.get_by_label("OneNote").click();
+    h.run_steps(2);
+
+    let settings = t.path().join("settings.toml");
+    let backup = t.path().join("saved-settings.toml");
+    let had_settings = settings.is_file();
+    if had_settings {
+        std::fs::rename(&settings, &backup).expect("set settings aside");
+    }
+    std::fs::create_dir(&settings).expect("block the settings write");
+    h.get_by_label("Apply Globally").click();
+    settle(&mut h);
+    assert!(look_at(&mut h)["status"]["text"].as_str().is_some_and(|text| text.contains("Could not complete the action")));
+    let _ = h.get_by_label("Apply Globally");
+
+    std::fs::remove_dir(&settings).expect("unblock the settings write");
+    if had_settings {
+        std::fs::rename(&backup, &settings).expect("restore settings");
+    }
+    h.get_by_label("Apply Globally").click();
+    settle(&mut h);
+    let saved = notecraft_store::Settings::at(settings);
+    let (preset, styles) = saved.active_styles().expect("saved styles after retry");
+    assert_eq!(preset.as_deref(), Some("onenote"));
+    assert_eq!(styles, notecraft_model::StyleSet::onenote());
+}
+// Issue #976: an Alt-code typed on the numpad (Alt+0201 gives É) presses Alt+0, Alt+2, Alt+0,
+// Alt+1. Those digits are not pen picks, and the character must not be swallowed.
+#[test]
+fn alt_digits_of_an_alt_code_do_not_switch_the_pen() {
+    let (_t, app, s) = sample_app("alt-code-pen");
+    let mut h = harness(app, LIGHT);
+    h.state_mut().open_path(&s.md_page.to_string_lossy());
+    settle(&mut h);
+    // Alt stays down across the frames, as it does on a real keyboard.
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+    for digit in [egui::Key::Num0, egui::Key::Num2, egui::Key::Num0, egui::Key::Num1] {
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::Key { key: digit, pressed, modifiers: egui::Modifiers::ALT, repeat: false, physical_key: None });
+        }
+        settle(&mut h);
+    }
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    settle(&mut h);
+    assert!(!h.state().status().contains("Pen"), "an Alt-code is not a pen pick: {}", h.state().status());
+}
+
+// Issue #976 guard: a single Alt+digit still picks its pen.
+#[test]
+fn a_lone_alt_digit_still_picks_its_pen() {
+    let (_t, app, s) = sample_app("lone-alt-digit");
+    let mut h = harness(app, LIGHT);
+    h.state_mut().open_path(&s.md_page.to_string_lossy());
+    settle(&mut h);
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Num2);
+    settle(&mut h);
+    assert!(h.state().status().contains("Pen 2"), "a lone Alt+2 picks pen 2: {}", h.state().status());
+}
+
+/// Issue #998: a chosen numbering style cycles I., a., i. down the outline, in both formats.
+/// The markers are read back from the saved page and checked, and a picture is written for review.
+#[test]
+fn numbering_style_cycles_per_outline_level_in_both_formats() {
+    use notecraft_model::PageFormat;
+    for format in [PageFormat::Html, PageFormat::Cmgfm] {
+        let (_t, app, sample) = sample_app("ui-numbering-cycle-998");
+        let page = if format == PageFormat::Html { &sample.html_page } else { &sample.md_page };
+        let fixture = "1. One\n   1. Under one\n      1. Deeper\n         1. Deepest\n2. Two\n";
+        let original = notecraft_formats::markdown::parse(fixture);
+        notecraft_store::page::save_body(page, &notecraft_formats::boxes::write(format, &original, None)).expect("fixture");
+        let mut h = sized_harness(app, LIGHT, egui::vec2(1600.0, 900.0));
+        h.state_mut().open_path(&page.to_string_lossy());
+        settle(&mut h);
+        for block in 0..original.len() {
+            ask(&mut h, "ui.caret", json!({"block": block})).expect("caret");
+            h.get_by_label("Numbering").click_accesskit();
+            settle(&mut h);
+            h.get_by_label("I.\nII.\nIII.").click_accesskit();
+            settle(&mut h);
+        }
+        let blocks = notecraft_formats::boxes::read(format, h.state().body().expect("page")).0;
+        let marks: Vec<String> = blocks
+            .iter()
+            .filter_map(|block| match block {
+                notecraft_formats::Block::Item { ordered, number, depth, style, .. } => {
+                    Some(notecraft_formats::list_style::marker_at_depth(*ordered, *number, style.as_deref(), *depth))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, ["I.", "a.", "i.", "I.", "II."], "the outline cycles in {format:?}: {blocks:?}");
+        review(&mut h, &format!("ui-list-markers-998-{format:?}").to_lowercase());
+    }
 }

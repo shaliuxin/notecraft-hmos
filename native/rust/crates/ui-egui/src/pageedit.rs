@@ -2142,6 +2142,7 @@ fn blink_phase(since: f64, on: f32, off: f32) -> (bool, f32) {
 /// strong colour, the muted one of a quote and of the page's date stamp, and egui's text colour
 /// for the rest. The editor writes in the same colour, so a line keeps its colour when the caret
 /// arrives (issue #846).
+#[cfg(test)]
 fn finished_colour(ui: &Ui, blocks: &[Block], i: usize, t: &Tokens) -> egui::Color32 {
     match blocks.get(i) {
         Some(Block::Heading { .. }) => t.strong,
@@ -3081,8 +3082,16 @@ pub fn show_blocks(
             continue;
         }
         if editing && is_writable(&block) {
-            let (size, strong) = size_of(&block);
-            let size = size * zoom;
+            let styles = preview::active_styles(ui.ctx());
+            let style_kind = match &block {
+                Block::Heading { level, .. } => notecraft_model::StyleKind::heading(*level),
+                Block::Quote(..) => notecraft_model::StyleKind::Quote,
+                Block::Code { .. } => notecraft_model::StyleKind::Code,
+                _ => notecraft_model::StyleKind::Normal,
+            };
+            let (base_size, style_colour, style_def) = preview::block_style(style_kind, &styles, t, ui.style().visuals.text_color());
+            let (_, strong) = size_of(&block);
+            let size = if matches!(block, Block::MathBlock(..)) { size_of(&block).0 } else { base_size } * zoom;
             let Some(c) = caret.as_mut() else { continue };
             c.ensure_inline(&block);
             let inline = c.inline.clone().unwrap_or_default();
@@ -3095,11 +3104,12 @@ pub fn show_blocks(
             // source look.
             let rich = spans_of(&block).is_some();
             let mut live = inline.clone();
-            let colour = finished_colour(ui, blocks, i, t);
+            let colour = if is_page_stamp(blocks, i) { t.muted } else { style_colour };
             let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
                 let mut job = if rich {
                     live.parse(text.as_str());
-                    preview::edit_job(ui, live.spans(), size, colour, t, page, width)
+                    let styled = preview::apply_style_defaults(live.spans(), &style_def);
+                    preview::edit_job(ui, &styled, size, colour, t, page, width)
                 } else {
                     pagetext::inline_job_with_fonts(ui.ctx(), text.as_str(), size, strong, t, width, page)
                 };
@@ -3141,7 +3151,7 @@ pub fn show_blocks(
                         if let Some(done) = lead(ui, &block, t) {
                             ticked = Some(done);
                         }
-                        let w = write_rtl(ui, c, size, colour, t, id, page);
+                        let w = write_rtl(ui, c, (size, colour, &style_def), t, id, page);
                         let resp = w.response.clone();
                         wrote = Some(w);
                         resp
@@ -3317,10 +3327,11 @@ pub fn show_blocks(
                                 // Long lines wrap or scroll as in the finished block (#898).
                                 let wrap_lines = crate::preview::code_wrap(ui.ctx());
                                 let code_width = crate::preview::code_wrap_width(ui, &c.text, numbered, wrap_lines, size, ui.available_width());
+                                let code_style = crate::preview::CodeStyle::new(ui, t, size, &style_def);
                                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                                     let job = match &language {
                                         // The finished block's own layout: colours, line height, left to right.
-                                        Some(language) => crate::preview::code_job(ui, language, text.as_str(), t, size, if wrap_lines { wrap } else { code_width }),
+                                        Some(language) => crate::preview::code_job(ui, language, text.as_str(), t, &code_style, if wrap_lines { wrap } else { code_width }),
                                         None => {
                                             let mut job = egui::text::LayoutJob::simple(
                                                 text.as_str().to_string(),
@@ -3337,7 +3348,7 @@ pub fn show_blocks(
                                     ui.fonts_mut(|f| f.layout_job(job))
                                 };
                                 let numbers = numbered.then(|| {
-                                    let job = crate::preview::code_job(ui, language.as_deref().unwrap_or_default(), &c.text, t, size, code_width);
+                                    let job = crate::preview::code_job(ui, language.as_deref().unwrap_or_default(), &c.text, t, &code_style, code_width);
                                     ui.fonts_mut(|f| f.layout_job(job))
                                 });
                                 steady_blink(ui, (at.0, &at.1, at.2), |ui| {
@@ -3359,7 +3370,7 @@ pub fn show_blocks(
                                         // The finished block's number column and code strip, in their places (#898).
                                         ui.horizontal_top(|ui| {
                                             if let Some(numbers) = &numbers {
-                                                crate::preview::code_numbers(ui, numbers, t, size);
+                                                crate::preview::code_numbers(ui, numbers, t, &code_style);
                                             }
                                             let visible = if wrap_lines { code_width } else { ui.available_width() };
                                             crate::preview::code_body(ui, i, wrap_lines, t, |ui| {
@@ -3644,7 +3655,11 @@ pub fn show_blocks(
                 );
             }
             if resp.has_focus() || resp.lost_focus() {
-                if enter && !multiline {
+                // Issue #1000: a key that moved the focus to another widget (a ribbon button, say)
+                // is not this block's Enter. The block only splits when it still holds the focus or
+                // no other widget has taken it.
+                let other_has_focus = ui.ctx().memory(|m| m.focused()).is_some_and(|f| f != resp.id);
+                if enter && !multiline && !other_has_focus {
                     action = Some(Action::Split(i));
                 } else if backspace && (at_start || (range.len() == 1 && c.text.is_empty())) {
                     // An emptied one-block box still goes away, as before. A nonempty block
@@ -3778,8 +3793,33 @@ pub fn show_blocks(
             // Custom stamps are a display-only summary of editable portable text. Some
             // fields can be omitted or reordered, so enter editing at the original end
             // rather than guessing a character from the unformatted layout.
+            let [pointer, press] = ui.input(|i| [i.pointer.interact_pos(), i.pointer.press_origin()]);
+            // Images occupy a separate editor slot. Keep their existing mapping;
+            // ordinary words have the same indices in the painter and editor.
+            let words_at = |p| {
+                let words = out.words.as_ref().filter(|_| display_stamp.is_none() && !contains_inline_image(&block))?;
+                if Some(p) == pointer {
+                    words.character
+                } else if Some(p) == press {
+                    words.anchor
+                } else {
+                    None
+                }
+            };
             let edit_at = |ui: &mut Ui, p| {
-                if display_stamp.is_some() { text_for_caret(blocks, i).chars().count() } else { char_under(ui, &block, &resp, p, t, page, zoom) }
+                if display_stamp.is_some() {
+                    text_for_caret(blocks, i).chars().count()
+                } else {
+                    words_at(p).unwrap_or_else(|| char_under(ui, &block, &resp, p, t, page, zoom))
+                }
+            };
+            let link_at = |ui: &Ui, p| {
+                if let Some(at) = words_at(p) {
+                    let edit = InlineEdit::new(&block, true);
+                    inline_edit::link_span(edit.spans(), at).map(|(_, _, _, href)| href)
+                } else {
+                    link_under(ui, &block, &resp, p, t, page, zoom)
+                }
             };
             // Dragging across words is how a reader selects them, and until now a drag that
             // began on a paragraph the caret was not already in did nothing at all: the
@@ -3840,7 +3880,7 @@ pub fn show_blocks(
                 && is_writable(&block)
                 && !contains_inline_image(&block)
                 && let Some(p) = resp.hover_pos()
-                && link_under(ui, &block, &resp, p, t, page, zoom).is_some()
+                && link_at(ui, p).is_some()
             {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -3852,9 +3892,7 @@ pub fn show_blocks(
                 // The chip or Copy took the press; the caret stays where it was.
             } else if (resp.clicked() || resp.double_clicked()) && is_writable(&block) {
                 // A click on a link follows it; anywhere else it puts the caret there.
-                let link = (!contains_inline_image(&block))
-                    .then(|| resp.interact_pointer_pos().and_then(|p| link_under(ui, &block, &resp, p, t, page, zoom)))
-                    .flatten();
+                let link = (!contains_inline_image(&block)).then(|| resp.interact_pointer_pos().and_then(|p| link_at(ui, p))).flatten();
                 match link {
                     Some(href) => changed.link = Some(href),
                     None => {
@@ -3864,7 +3902,7 @@ pub fn show_blocks(
                 }
             }
             if resp.hovered() && is_writable(&block) {
-                let over_link = resp.hover_pos().and_then(|p| link_under(ui, &block, &resp, p, t, page, zoom)).is_some();
+                let over_link = resp.hover_pos().and_then(|p| link_at(ui, p)).is_some();
                 ui.ctx().set_cursor_icon(if over_link { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Text });
             }
             note_stamp(ui, blocks, i, top);
@@ -4254,7 +4292,8 @@ enum Action {
 /// OneNote, Word and Excel put a table on the clipboard as plain text with a tab between
 /// cells and a newline between rows. Dropping that into one paragraph loses the table, so it
 /// is turned back into one here. Several lines with no tabs become several paragraphs, which
-/// is the other thing a one-line paste gets wrong.
+/// is the other thing a one-line paste gets wrong. Several lines written in Markdown, as chat
+/// assistants copy them, are read as Markdown.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pasted {
     /// Leave it to the text box: it belongs inside the line.
@@ -4265,6 +4304,8 @@ pub enum Pasted {
     Paragraphs(Vec<String>),
     /// Markup: the richest flavour, with the table structure and the marks inside the cells.
     Markup(String),
+    /// Markdown, ready for the page reader: headings, lists, quotes, code and tables.
+    Markdown(String),
 }
 
 /// True for text that is really HTML. The apps that copy a table put an HTML flavour on the
@@ -4342,6 +4383,11 @@ pub fn pasted(text: &str) -> Pasted {
     if lines.len() < 2 {
         return Pasted::Inline;
     }
+    // Before the tabs: a code block may hold them. Rows with a tab between cells are never
+    // taken for Markdown, so a spreadsheet's rows still come in as a table below.
+    if let Some(markdown) = notecraft_formats::pasted_text::markdown(&text) {
+        return Pasted::Markdown(markdown);
+    }
     if lines.iter().any(|l| l.contains('\t')) {
         let rows: Vec<Vec<String>> = lines.iter().map(|l| l.split('\t').map(|c| c.trim().to_string()).collect()).collect();
         let width = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -4382,7 +4428,8 @@ pub fn remember_copied(markdown: &str, blocks: &[Block]) {
 }
 
 /// What pasting `text` puts in the page: the blocks that were copied, when `text` is still what they
-/// put on the clipboard; otherwise the text read as paragraphs, a table or a fragment of HTML.
+/// put on the clipboard; otherwise the text read as paragraphs, a table, Markdown or a fragment
+/// of HTML.
 /// Nothing when it is one line of words, which goes into the line the caret is in.
 pub fn blocks_to_paste(text: &str) -> Vec<Block> {
     let want = same_clipboard_text(text);
@@ -4432,6 +4479,7 @@ pub fn pasted_blocks(p: Pasted) -> Vec<Block> {
         Pasted::Markup(html) => {
             notecraft_formats::markdown::parse(&notecraft_formats::html::to_markdown(&notecraft_formats::pasted_html::clean(&html)))
         }
+        Pasted::Markdown(markdown) => notecraft_formats::markdown::parse(&markdown),
         Pasted::Paragraphs(lines) => lines.into_iter().map(|l| Block::Paragraph(parse_inline(&l), Vec::new())).collect(),
         Pasted::Table(mut rows) => {
             if rows.is_empty() {
@@ -4587,15 +4635,16 @@ pub struct Wrote {
 pub fn write_rtl(
     ui: &mut Ui,
     c: &mut Caret,
-    size: f32,
-    colour: egui::Color32,
+    style: (f32, egui::Color32, &notecraft_model::StyleDef),
     t: &Tokens,
     id: egui::Id,
     page: Option<notecraft_model::Dir>,
 ) -> Wrote {
+    let (size, colour, defaults) = style;
     let width = ui.available_width().max(32.0);
     let inline = c.inline.clone().unwrap_or_default();
-    let job = preview::edit_job(ui, inline.spans(), size, colour, t, page, width);
+    let styled = preview::apply_style_defaults(inline.spans(), defaults);
+    let job = preview::edit_job(ui, &styled, size, colour, t, page, width);
     let pieces = job.sections.into_iter().map(|section| (section.byte_range.start.0..section.byte_range.end.0, section.format)).collect::<Vec<_>>();
     let (drawn, used) = crate::bidi::runs(ui, &c.text, &pieces, size, width, page);
     // The block's own id, the same one the egui text box uses for a line without
@@ -5486,7 +5535,7 @@ fn lead(ui: &mut Ui, block: &Block, t: &Tokens) -> Option<bool> {
                     ticked = preview::task_box(ui, block, *done, true, t);
                 }
                 None => {
-                    let mark = notecraft_formats::list_style::marker(*ordered, *number, style.as_deref());
+                    let mark = notecraft_formats::list_style::marker_at_depth(*ordered, *number, style.as_deref(), *depth);
                     ui.label(egui::RichText::new(mark).color(t.muted));
                 }
             }
@@ -5681,7 +5730,7 @@ mod tests {
             let input = egui::RawInput { events, ..Default::default() };
             let mut frame = ctx.run_ui(input, |ui| {
                 crate::fonts::install_once(ui.ctx());
-                super::write_rtl(ui, &mut caret, 16.0, tokens.text, &tokens, id, None);
+                super::write_rtl(ui, &mut caret, (16.0, tokens.text, &notecraft_model::StyleSet::default().normal), &tokens, id, None);
             });
             frame.textures_delta.clear();
         }
@@ -6241,6 +6290,33 @@ mod tests {
         // Words in two columns are a table, even with only one filled cell to a row.
         assert!(matches!(pasted("a\t\n\tb\n"), Pasted::Table(_)));
         assert!(matches!(pasted("a\tb\nc\td\n"), Pasted::Table(_)));
+    }
+
+    /// Chat assistants and many editors put Markdown on the clipboard as plain text, with no
+    /// HTML beside it. Its headings, lists and code come in as blocks, not as lines with their
+    /// marks showing.
+    #[test]
+    fn markdown_copied_as_plain_text_pastes_as_blocks() {
+        let clip = "## Steps\r\n\r\n1. Build it\r\n   - on Linux\r\n2. Run it\r\n\r\n```sh\r\ncargo run\r\n```\r\n";
+        let blocks = blocks_to_paste(clip);
+        assert!(matches!(blocks.first(), Some(Block::Heading { level: 2, .. })), "a heading, not `## Steps`: {blocks:?}");
+        let items: Vec<(bool, usize)> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Item { ordered, depth, .. } => Some((*ordered, *depth)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items, vec![(true, 0), (false, 1), (true, 0)], "the list keeps its levels: {blocks:?}");
+        assert!(blocks.iter().any(|b| matches!(b, Block::Code { lang, text, .. } if lang == "sh" && text == "cargo run")), "{blocks:?}");
+        // Lines with no block marks are still a paragraph a line, and a spreadsheet's rows a table.
+        assert_eq!(pasted("first\nsecond"), Pasted::Paragraphs(vec!["first".into(), "second".into()]));
+        assert!(matches!(pasted("- a\t1\n- b\t2\n"), Pasted::Table(_)));
+        assert!(matches!(pasted("- a\t\n\t- b\n"), Pasted::Table(_)), "trailing and leading tabs: two sparse columns");
+        // A shell session is not a page of headings.
+        let shell = blocks_to_paste("# apt update\n# apt install -y git\n");
+        assert_eq!(shell.len(), 2);
+        assert!(shell.iter().all(|b| matches!(b, Block::Paragraph(..))), "{shell:?}");
     }
 
     #[test]
