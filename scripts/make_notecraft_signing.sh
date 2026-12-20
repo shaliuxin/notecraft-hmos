@@ -103,8 +103,8 @@ openssl x509 -in app-leaf.pem -outform DER -out app-leaf.der
 APP_B64=$(python -c "import base64;print(base64.urlsafe_b64encode(open('app-leaf.der','rb').read()).decode())")
 cat > app-profile.json <<EOF
 {
-  "version-name": "0.0.38",
-  "version-code": 38,
+  "version-name": "0.0.39",
+  "version-code": 39,
   "uuid": "3f8a1c74-92b6-4e51-8d03-notecraft01",
   "validity": { "not-before": $NB, "not-after": $NA },
   "type": "debug",
