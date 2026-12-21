@@ -1,9 +1,0 @@
-warning: patch `rfd v0.15.0 (C:\Users\mingh\WorkBuddy\2026-12-10-23-30-08\notecraft-hmos\native\rust\shim\rfd)` was not used in the crate graph
-help: Check that the patched package version and available features are compatible
-      with the dependency requirements. If the patch has a different version from
-      what is locked in the Cargo.lock file, run `cargo update` to use the new
-      version. This may also occur with an optional dependency that is not enabled.
-     Locking 3 packages to highest Rust 1.95 compatible versions
-      Adding arboard v3.7.0 (C:\Users\mingh\WorkBuddy\2026-12-10-23-30-08\notecraft-hmos\native\rust\shim\arboard)
-      Adding sys-locale v0.3.2 (C:\Users\mingh\WorkBuddy\2026-12-10-23-30-08\notecraft-hmos\native\rust\shim\sys_locale)
-      Adding wgpu-hal v30.0.1 (C:\Users\mingh\WorkBuddy\2026-12-10-23-30-08\notecraft-hmos\third_party\wgpu-hal-30.0.1)
