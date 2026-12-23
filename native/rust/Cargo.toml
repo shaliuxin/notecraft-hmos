@@ -11,6 +11,8 @@ resolver = "3"
 # apps/notecraft-touch 均为 README-only 占位目录（无 Cargo.toml，上游已 exclude），
 # OHOS 构建图无新成员，显式列表不变。v0.0.40/v0.0.41 实证：crates/ 与 apps/ 目录集合连续一致，
 # 上游 Cargo.toml 仅版本号一行变化（+1/-1），无新成员、无依赖图变动。
+# v0.0.42 升级核验：上游变更 179 文件全部为既有文件修改/演示笔记本内容（新增 27-hu 语言分区），
+# 无新增 crate/app 目录，显式成员列表（19 项）连续有效。
 members = [
     "apps/notecraft-setup",
     "crates/craft-update",
@@ -37,7 +39,7 @@ default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "cr
 exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint", "crates/core", "crates/ui-desktop", "crates/ui-touch", "crates/ui-mobile", "apps/notecraft-touch"]
 
 [workspace.package]
-version = "0.0.41"
+version = "0.0.42"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -178,7 +180,7 @@ debug = 0
 # 不约束本适配层（它需要 unsafe extern "C" 与 from_raw_parts）。
 [package]
 name = "notecraft-hmos"
-version = "0.0.41"
+version = "0.0.42"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

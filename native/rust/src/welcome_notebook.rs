@@ -18,23 +18,24 @@
 //!
 //! - `payload/<format>/_node.toml`（kind = "notebook"）
 //! - `payload/<format>/00-start/welcome/index.html`（html）/ `index.md`（cmgfm）
-//! - `payload/<format>/` 下恰好 17 个 `NN-xx` 语言目录（NN ∈ 10..=26，xx 为 2 个小写字母；
+//! - `payload/<format>/` 下恰好 18 个 `NN-xx` 语言目录（NN ∈ 10..=27，xx 为 2 个小写字母；
 //!   v0.0.34 上游新增 `25-pt`（15 → 16），v0.0.35 新增 `26-uk`（16 → 17），
-//!   见 `apps/notecraft-setup/src/lib.rs` validate_edition）
+//!   v0.0.42 新增 `27-hu`（17 → 18），见 `apps/notecraft-setup/src/lib.rs` validate_edition）
 //!
 //! 然后交给上游 `notecraft_setup::install_edition` / `install_edition_if_unchanged` 校验并安装
 //! （与桌面/安卓同一条安装路径，保证引擎能识别）。安装后 Best-effort 清理临时 payload。
 //!
 //! 这样首用向导默认路径不再死锁，且 HAP 不增重。Welcome notebook 的演示内容是最小化的
-//! （17 个语言分区为空分区、welcome 页为简短欢迎语）；如需上游完整 DemoNotebook 内容，
+//! （18 个语言分区为空分区、welcome 页为简短欢迎语）；如需上游完整 DemoNotebook 内容，
 //! 可改为捆绑压缩 payload 后在此处解包安装（后续可选项）。
 
 use std::path::{Path, PathBuf};
 
-/// 上游 `validate_edition` 要求的 17 个语言目录编号（NN ∈ 10..=26，xx 为 2 个小写字母）。
+/// 上游 `validate_edition` 要求的 18 个语言目录编号（NN ∈ 10..=27，xx 为 2 个小写字母）。
 /// 与 `apps/notecraft-setup/src/lib.rs` 测试夹具、`docs/demo/DemoNotebook` 完全一致。
-/// **升级上游版本时必须核对此表**：v0.0.34 新增 (25, "pt")，v0.0.35 新增 (26, "uk")。
-const LANG_DIRS: [(u8, &str); 17] = [
+/// **升级上游版本时必须核对此表**：v0.0.34 新增 (25, "pt")，v0.0.35 新增 (26, "uk")，
+/// v0.0.42 新增 (27, "hu")（匈牙利语 Welcome notebook 分区）。
+const LANG_DIRS: [(u8, &str); 18] = [
     (10, "en"),
     (11, "es"),
     (12, "fr"),
@@ -52,6 +53,7 @@ const LANG_DIRS: [(u8, &str); 17] = [
     (24, "pl"),
     (25, "pt"),
     (26, "uk"),
+    (27, "hu"),
 ];
 
 /// 生成最小合法 payload 并经上游安装逻辑装成 Welcome notebook。

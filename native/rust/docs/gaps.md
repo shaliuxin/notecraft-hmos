@@ -264,10 +264,10 @@ browser build has not been tried on a physical phone.
   one weight each and with Simplified Chinese forms for characters the CJK scripts share; a
   Japanese or Korean reader may see a few unfamiliar shapes. Characters outside the bundled
   coverage can still draw as boxes. The editor names missing Indic scripts when detected.
-- **The Welcome notebook is in seventeen languages, and sixteen are machine translated.**
+- **The Welcome notebook is in eighteen languages, and seventeen are machine translated.**
   `docs/demo/DemoNotebook`, built by `cargo xtask demo` and carried inside the app, appears in an
   empty notebooks folder on the first start and comes back from the File screen. English is the
-  source. The other sixteen (four of them right to left) were translated by an AI model, and each
+  source. The other seventeen (four of them right to left) were translated by an AI model, and each
   translated page says so at its foot and asks for corrections. Every language has the same pages in
   the same order, including the one on the code view.
 - **Most of the interface's translations are unreviewed.** Every interface language has a row
@@ -473,8 +473,9 @@ browser build has not been tried on a physical phone.
   selection replaces it (today the keys that are not Delete or Backspace are ignored while
   it is open), and Ctrl with the arrows to step by word is still missing. Held past the top or
   bottom of the page's view, the drag scrolls the page (issue #1028).
-- **Tab does not indent a plain paragraph** (issue #1051). Only a list item has an indent level
-  in the page model; Tab on a paragraph does nothing, as Home > Increase Indent says. Delete at
+- **Tab does not indent a plain paragraph** (issues #1051 and #1081). Only a list item has an
+  indent level in the page model. Tab on a paragraph keeps the caret where it is and the status
+  line says that only a list item can be indented, as Home > Increase Indent does. Delete at
   the end of a text block joins the next eligible text block in the same note container.
   Enter at the start of a heading keeps the heading.
 - **The caret is egui's, not ours.** Each block is an egui text box, so there is no caret of
