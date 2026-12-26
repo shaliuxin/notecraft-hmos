@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "cn.shaliuxin.notecraft",
     "vendor": "shaliuxin",
-    "versionCode": 42,
-    "versionName": "0.0.42",
+    "versionCode": 43,
+    "versionName": "0.0.43",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
