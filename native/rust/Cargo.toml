@@ -21,6 +21,10 @@ resolver = "3"
 # 无新增 crate/app 目录，显式成员列表（19 项）连续有效；上游 Cargo.toml 仍仅版本号一行变化（+1/-1）。
 # v0.0.44 注意：crates/ui-egui 的 [dev-dependencies] 新增 notecraft-mcp = { workspace = true }
 # （经 [workspace.dependencies] path 解析，仅测试编译期生效，不进 release 构建图，成员列表无需变更）。
+# v0.0.45 升级核验：上游变更 300 文件（25 提交，其中 231 为 docs 文档），新增源文件仅 2 个且均在
+# 既有 crate 内（ui-egui src/app/ink_recovery.rs、tests/bitmap_font_color.rs），无新增 crate/app 目录，
+# 显式成员列表（19 项）连续有效；上游 Cargo.toml 仅版本号一行变化（+1/-1）+ epaint 补丁注释更新。
+# Cargo.lock 仅内部 18 个 crate 版本号 0.0.44→0.0.45，外部依赖版本未变（rfd/wgpu-hal 钉版不变）。
 members = [
     "apps/notecraft-setup",
     "crates/craft-update",
@@ -47,7 +51,7 @@ default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "cr
 exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint", "crates/core", "crates/ui-desktop", "crates/ui-touch", "crates/ui-mobile", "apps/notecraft-touch"]
 
 [workspace.package]
-version = "0.0.44"
+version = "0.0.45"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -188,7 +192,7 @@ debug = 0
 # 不约束本适配层（它需要 unsafe extern "C" 与 from_raw_parts）。
 [package]
 name = "notecraft-hmos"
-version = "0.0.44"
+version = "0.0.45"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

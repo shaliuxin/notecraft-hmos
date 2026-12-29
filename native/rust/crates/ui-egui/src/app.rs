@@ -140,6 +140,9 @@ mod calculator;
 mod customize_ribbon;
 #[path = "app/deletion.rs"]
 mod deletion;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[path = "app/ink_recovery.rs"]
+mod ink_recovery;
 #[cfg(test)]
 #[path = "app/large_notebook_tests.rs"]
 mod large_notebook_tests;
@@ -1999,6 +2002,9 @@ enum WelcomeTask {
 enum Dialog {
     /// Lock an unlocked section using the last saved data, only after explicit confirmation.
     LockSavedSection(section_locks::LockSaved),
+    /// The drawing is too large to save: keep it, copy it, or give the new ink up (issue #1259).
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    InkTooLarge(ink_recovery::InkTooLarge),
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     Transcribe(Box<transcribe::Review>),
     /// Review > Translate (issue #521).
@@ -2295,6 +2301,8 @@ impl Dialog {
             Self::OpenAttachmentWarning { .. } => "open-attachment-warning",
             Self::UnreferencedAttachment { .. } => "unreferenced-attachment",
             Self::LockSavedSection(_) => "lock-saved-section",
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            Self::InkTooLarge(_) => "ink-too-large",
         }
     }
 }
@@ -2510,6 +2518,9 @@ pub struct NoteCraftApp {
     ink_changes: u64,
     /// When the ink is next written: a moment after the last change, once the pen is lifted.
     ink_save_at: Option<Instant>,
+    /// The copy kept of a drawing that is too large to save.
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    ink_recovery: ink_recovery::InkRecovery,
     /// What each Undo took back, newest last, so Redo puts it back the same way.
     undone: Vec<Undone>,
     /// Two columns in the side panel (organisers, then pages) instead of one tree.
@@ -3028,6 +3039,8 @@ impl NoteCraftApp {
             ink_saving: None,
             ink_changes: 0,
             ink_save_at: None,
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            ink_recovery: ink_recovery::InkRecovery::default(),
             undone: Vec::new(),
             open: HashSet::new(),
             selected: None,
@@ -3598,6 +3611,10 @@ impl NoteCraftApp {
         // The microphone is never left open behind a closed window (issue #300).
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         self.shut_down_live_captions();
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        if !can_close {
+            self.ask_about_large_ink(true);
+        }
         if !can_close || self.secondary_window {
             return can_close;
         }
@@ -8119,6 +8136,12 @@ impl NoteCraftApp {
             Act::CloseNotebook(path) => {
                 self.save_now();
                 let was_showing = self.editor.as_ref().is_some_and(|ed| ed.dir.starts_with(&path));
+                // The page could not be saved: closing its notebook would drop what is unsaved.
+                if was_showing && (self.is_dirty() || self.page_conflict) {
+                    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+                    self.ask_about_large_ink(false);
+                    return;
+                }
                 if matches!(self.run("notebook.close", &params(&[("path", &path_str(&path))])), Some(Output::Text(ref result)) if result == "closed")
                 {
                     self.open.retain(|p| !p.starts_with(&path));
@@ -10236,7 +10259,7 @@ impl NoteCraftApp {
                 modal_title(ui, &self.tokens, title);
                 ui.label(egui::RichText::new(crate::tl_id!("ui.you_can_continue_working_while_the_import_runs")).color(self.tokens.muted));
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(crate::i18n::pseudo_dynamic(&job.current)).strong());
+                ui.label(egui::RichText::new(job.current.to_string()).strong());
                 let fraction = if job.total == 0 { 0.0 } else { job.index as f32 / job.total as f32 };
                 ui.add(egui::ProgressBar::new(fraction).fill(self.tokens.accent).show_percentage());
                 if job.total > 0 {
@@ -11796,10 +11819,14 @@ impl NoteCraftApp {
     /// Paste > Keep text only, and Ctrl+Shift+V (issue #535): the clipboard's text alone, as if it
     /// were typed at the caret. It takes the place of the words picked, its lines stay lines
     /// (each a paragraph), and what the source had for fonts, colours and links stays behind,
-    /// since only the text flavour is read. One Undo takes it back.
+    /// since only the text flavour goes in. One Undo takes it back.
     fn paste_plain(&mut self) {
         if self.editor.as_ref().is_some_and(|ed| !ed.locked && ed.writable) {
-            let text = self.clipboard.text();
+            let mut text = self.clipboard.text();
+            if self.editor.as_ref().and_then(|ed| ed.caret.as_ref()).is_some_and(|c| c.cell.is_some()) {
+                let html = self.clipboard.html();
+                text = text.map(|t| pageedit::without_final_break(&t, html.as_deref()).to_owned());
+            }
             self.insert_plain_text(text, crate::tl_id!("ui.there_is_nothing_on_the_clipboard_to_paste"));
         } else {
             self.insert_plain_text(None, "");
@@ -12002,7 +12029,14 @@ impl NoteCraftApp {
             return;
         };
         let words = if let Some(open) = ed.across.filter(|a| !a.inside_one_block()) {
-            pageedit::copied_span(&ed.blocks, open).map(|b| notecraft_formats::render::blocks_to_text(&b)).unwrap_or_default()
+            // The task takes the words alone, without the list marks a copy keeps.
+            let words_only = |b: notecraft_formats::Block| match b {
+                notecraft_formats::Block::Item { spans, emoji, .. } => notecraft_formats::Block::Paragraph(spans, emoji),
+                other => other,
+            };
+            pageedit::copied_span(&ed.blocks, open)
+                .map(|b| notecraft_formats::render::blocks_to_text(&b.into_iter().map(words_only).collect::<Vec<_>>()))
+                .unwrap_or_default()
         } else if let Some(caret) = ed.caret.as_ref() {
             let picked = caret.selection.0 != caret.selection.1;
             let block = ed.blocks.get(caret.block);
@@ -15217,7 +15251,12 @@ impl NoteCraftApp {
                 return;
             }
             let Some(copied) = pageedit::copied_span(&ed.blocks, open) else { return };
-            self.pending_copy = Some(notecraft_formats::render::blocks_to_text(&copied));
+            let text = notecraft_formats::render::blocks_to_text(&copied);
+            // Ctrl+V hands the page the plain text alone, so list lines are remembered whole (#1107).
+            if copied.iter().any(|b| matches!(b, notecraft_formats::Block::Item { .. })) {
+                pageedit::remember_copied(&text, &copied);
+            }
+            self.pending_copy = Some(text);
             self.pending_copy_html = Some(notecraft_formats::render::blocks_to_html(&copied));
             if cut {
                 // The page before the cut is a step of its own, widths and justification with
@@ -15252,7 +15291,7 @@ impl NoteCraftApp {
         }
         let Some(copied) = ed.blocks.get(caret.block).and_then(|block| caret.copied_blocks(block)) else { return };
         self.pending_copy = Some(notecraft_formats::render::blocks_to_text(&copied));
-        self.pending_copy_html = Some(notecraft_formats::render::blocks_to_html(&copied));
+        self.pending_copy_html = Some(pageedit::copied_html(&copied));
         if cut {
             Self::remember_step(ed);
             let Some(caret) = ed.caret.as_mut() else { return };
@@ -15577,7 +15616,7 @@ impl NoteCraftApp {
             ui.painter().rect_filled(rect, 4.0, tokens.row_hover);
         }
         // A monochrome Fluent globe in the title bar's text colour, then the language's two-letter
-        // code (the part before any dash, so "en-XA" shows "EN").
+        // code (the part before any dash, so "pt-BR" shows "PT").
         let globe = egui::Rect::from_min_size(rect.left_top() + vec2(6.0, 4.0), vec2(16.0, 16.0));
         crate::icons::coloured_svg("globe", include_bytes!("../assets/fluent/globe.svg"), tokens.band_text)
             .fit_to_exact_size(globe.size())
@@ -19005,7 +19044,7 @@ impl NoteCraftApp {
                     ui.separator();
                 }
                 // Issue #371: an error gets its own mark and a heavier weight, not only a colour.
-                let shown = crate::i18n::pseudo_dynamic(&self.status);
+                let shown = self.status.clone();
                 let line = if self.status_is_error {
                     egui::RichText::new(format!("! {shown}")).strong().color(self.tokens.warn)
                 } else {
@@ -19588,7 +19627,7 @@ impl NoteCraftApp {
                         let width = message_width(ctx);
                         ui.set_min_width(width);
                         ui.set_max_width(width);
-                        ui.add(egui::Label::new(crate::i18n::pseudo_dynamic(message)).wrap());
+                        ui.add(egui::Label::new(message.to_string()).wrap());
                         ui.add_space(8.0);
                         ui.checkbox(suppress, crate::tl_id!("ui.don_t_show_this_again_in_this_session"));
                         ui.checkbox(suppress_forever, crate::tl_id!("ui.don_t_show_this_ever"));
@@ -19624,7 +19663,7 @@ impl NoteCraftApp {
                         // Wrapped to the window, and selectable, so a long error can be read
                         // whole and copied on a phone.
                         egui::ScrollArea::vertical().max_height((ctx.content_rect().height() * 0.6).max(120.0)).show(ui, |ui| {
-                            ui.add(egui::Label::new(crate::i18n::pseudo_dynamic(message)).wrap().selectable(true));
+                            ui.add(egui::Label::new(message.to_string()).wrap().selectable(true));
                         });
                         ui.add_space(12.0);
                         if modal_button(ui, &self.tokens, crate::tl_id!("ui.ok"), true).clicked() {
@@ -20883,6 +20922,8 @@ impl NoteCraftApp {
             }
             Dialog::Delete { targets, count } => keep = self.confirm_delete(ctx, targets, *count),
             Dialog::LockSavedSection(pending) => keep = self.confirm_lock_saved_section(ctx, pending),
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            Dialog::InkTooLarge(asked) => keep = self.confirm_large_ink(ctx, asked),
             Dialog::MeetingDetails(choice) => {
                 let t = self.tokens;
                 let offset = notecraft_model::time::local_offset();
@@ -22894,6 +22935,9 @@ impl NoteCraftApp {
             self.take_prints(ctx);
             self.poll_printouts(ctx);
             self.poll_moves(ctx);
+            // Closing from here asks about ink too large to save, and Discard waits for its copy.
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            self.poll_ink_recovery(ctx);
             self.frame_edges(ctx);
             #[cfg(feature = "voice")]
             self.show_voice(ctx);
@@ -23016,6 +23060,8 @@ impl NoteCraftApp {
         self.poll_printouts(ctx);
         self.poll_moves(ctx);
         self.take_saves(false);
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        self.poll_ink_recovery(ctx);
         #[cfg(feature = "voice")]
         self.show_voice(ctx);
         if let Some(delay) = self.poll_autosave() {
@@ -23589,7 +23635,7 @@ mod alert_tests {
             let notebook = demo.join(format);
             let english = drawing_help_page(std::slice::from_ref(&notebook), "en").expect("english page");
             assert!(english.ends_with(Path::new("10-en/how-to/handwriting-and-drawing")), "{english:?}");
-            let arabic = drawing_help_page(std::slice::from_ref(&notebook), "ar-XB").expect("arabic page");
+            let arabic = drawing_help_page(std::slice::from_ref(&notebook), "ar").expect("arabic page");
             assert!(arabic.ends_with(Path::new("20-ar/how-to/handwriting-and-drawing")), "{arabic:?}");
             let unknown = drawing_help_page(std::slice::from_ref(&notebook), "xx").expect("falls back");
             assert_eq!(unknown, english, "a language with no section falls back to English");
@@ -26532,6 +26578,31 @@ mod literal_formatting_tests {
         assert!(ed.dirty_since.is_none());
     }
 
+    /// Issue #1107: to-do lines copied together paste with their boxes.
+    #[test]
+    fn copying_to_do_lines_keeps_their_boxes() {
+        let line = |done, depth, text: &str| Block::Item {
+            ordered: false,
+            number: 0,
+            task: Some(done),
+            depth,
+            spans: vec![Span { text: text.into(), ..Default::default() }],
+            emoji: Vec::new(),
+            style: None,
+        };
+        let page = vec![line(false, 0, "plum"), line(false, 1, "pear"), line(true, 2, "apple")];
+        let (_temp, mut app, _path) = opened_literal_page(&page, notecraft_model::PageFormat::Html);
+        let ed = app.editor.as_mut().expect("editor");
+        ed.across = Some(pageedit::Across { from: (1, 0), to: (2, pageedit::block_text(&ed.blocks[2]).len()) });
+        app.clipboard("copy");
+        // Copied without their parent, the sub-lines start at the margin.
+        let copied = vec![line(false, 0, "pear"), line(true, 1, "apple")];
+        // The Paste button reads the HTML; Ctrl+V hands the page the plain text.
+        let html = app.pending_copy_html.as_deref().expect("html");
+        assert_eq!(pageedit::pasted_blocks(pageedit::pasted(html)), copied);
+        assert_eq!(pageedit::blocks_to_paste(app.pending_copy.as_deref().expect("text")), copied);
+    }
+
     #[test]
     fn copying_across_blocks_keeps_literal_delimiters() {
         let blocks = vec![
@@ -28078,6 +28149,16 @@ mod page_open_tests {
         app.save_ink_here();
         assert!(app.is_dirty() && !app.page_conflict);
         assert!(!sample.html_page.join(crate::inkpad::FILE).exists());
+        // Answered first: its own Save a Copy has the same name as the status bar's.
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(h.state().dialog, Some(Dialog::InkTooLarge(_))) {
+            assert!(std::time::Instant::now() < deadline, "nothing was said about the ink");
+            h.step();
+        }
+        for _ in 0..3 {
+            h.step();
+        }
+        h.get_by_label("Go Back").click();
         for _ in 0..3 {
             h.step();
         }
@@ -28085,8 +28166,16 @@ mod page_open_tests {
         for _ in 0..4 {
             h.step();
         }
-        let archives = std::fs::read_dir(t.path().join("ink-recovery")).map(|entries| entries.count());
-        assert_eq!(archives.ok(), Some(1), "{}", h.state().status);
+        // The one asked for, beside the one kept without asking (issue #1259).
+        let archives = || {
+            std::fs::read_dir(t.path().join("ink-recovery"))
+                .map(|all| all.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "zip")).count())
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while archives().ok() != Some(2) && std::time::Instant::now() < deadline {
+            h.step();
+        }
+        assert_eq!(archives().ok(), Some(2), "{}", h.state().status);
         assert!(h.state().is_dirty() && !h.state().page_conflict);
     }
 

@@ -163,6 +163,11 @@ pub fn clean(html: &str) -> String {
             };
             continue;
         }
+        // A checkbox, as in a web page's task list, becomes the ballot box of a to-do (#1107).
+        if name == "input" && !closing && attribute(&attrs, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox")) {
+            c.text(if attribute(&attrs, "checked").is_some() { "\u{2611} " } else { "\u{2610} " });
+            continue;
+        }
         // Word's newer bullet: a span marked `mso-list:Ignore`, skipped with what is in it.
         if name == "span" && !closing && style_of(&attrs).is_some_and(|s| s.to_ascii_lowercase().replace(' ', "").contains("mso-list:ignore")) {
             let (inside, after) = span_content(rest, lower_suffix(rest));
@@ -288,7 +293,16 @@ impl Cleaner {
             written = true;
         } else if structural {
             if let Some(start) = self.dropped_block_start(name) {
-                if self.out.get(start..).is_some_and(|s| !s.is_empty() && !s.ends_with(is_html_space)) {
+                let before = self.out.get(start..).unwrap_or_default();
+                if self.stack.iter().rev().find(|o| o.written).is_some_and(|o| o.name != "li") {
+                    // A table's cell can hold lines, so its paragraphs stay lines (issue #1206).
+                    let words = before.trim_end_matches(is_html_space);
+                    if !words.is_empty() && !words.ends_with("<br>") {
+                        let end = start + words.len();
+                        self.out.truncate(end);
+                        self.out.push_str("<br>");
+                    }
+                } else if !before.is_empty() && !before.ends_with(is_html_space) {
                     self.out.push(' ');
                 }
             } else if self.in_code == 0 && self.in_math == 0 {
@@ -355,7 +369,8 @@ impl Cleaner {
         self.stack.iter().any(|o| o.written && names.contains(&o.name.as_str()))
     }
 
-    /// A paragraph inside a list item or a table cell would split it: its words join the item.
+    /// A paragraph inside a list item or a table cell would split it: its words join the item,
+    /// or become a line of the cell.
     fn dropped_block_start(&self, name: &str) -> Option<usize> {
         if !matches!(name, "p" | "div") || self.in_code > 0 || self.in_math > 0 {
             return None;
@@ -871,6 +886,15 @@ mod tests {
     }
 
     #[test]
+    fn paragraphs_in_a_pasted_table_cell_stay_lines_of_the_cell() {
+        let html = "<table><tr><td>\n<p>First</p>\n<div><p>second</p></div>\n</td><td>a<br><p>b</p></td></tr></table>";
+        let blocks = blocks(html);
+        let Block::Table { head, .. } = &blocks[0] else { panic!("a table: {blocks:?}") };
+        let words: Vec<String> = head.iter().map(|cell| cell.iter().map(|s| s.text.as_str()).collect()).collect();
+        assert_eq!(words, ["First\nsecond", "a\nb"]);
+    }
+
+    #[test]
     fn notecraft_equations_keep_their_semantics() {
         let html = r#"<p><span class=math style="color:red">$a_b$</span></p><p class='math' data-other="drop">x^2_y</p>"#;
         let cleaned = clean(html);
@@ -891,6 +915,14 @@ mod tests {
         assert_eq!(pasted[1].emoji(), ["😀"]);
         assert!(matches!(&pasted[2], Block::Item { style: Some(style), .. } if style == "custom"), "{pasted:?}");
         assert!(!clean(html).contains("data-extra"));
+    }
+
+    #[test]
+    fn checkboxes_of_a_task_list_are_to_do_boxes() {
+        let html = r#"<ul><li><input type="checkbox" disabled> pear</li><li><input type=checkbox checked=""> apple</li></ul>"#;
+        let tasks: Vec<Option<bool>> =
+            blocks(html).iter().filter_map(|b| if let Block::Item { task, .. } = b { Some(*task) } else { None }).collect();
+        assert_eq!(tasks, [Some(false), Some(true)], "{}", clean(html));
     }
 
     #[test]

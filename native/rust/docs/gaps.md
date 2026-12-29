@@ -221,6 +221,12 @@ browser build has not been tried on a physical phone.
   expected but not yet checked. Closing it needs sub-pixel text in egui itself.
 - **No bold or italic font.** egui bundles none; the preview uses colour and slant for emphasis.
   A bundled font family is the fix and needs a licence check.
+- **A drawing over 16 MiB or 20,000 strokes cannot be saved** (issues #1259 and #1260). The page
+  keeps its last saved ink, a dialog says so, and a recovery copy of the page and all its ink is
+  kept up to date in `ink-recovery` beside the settings file. The copies have no password and are
+  not deleted by NoteCraft, so they take room until they are. A page in a protected section gets
+  no copy: its new ink is only in memory. On Android and in the browser there
+  is no dialog and no copy, and a stroke past 20,000 is not kept.
 - **Installed font selection is in progress.** The desktop font catalog can discover and load
   regular installed faces. Fonts named by a page are registered for the editor and preview;
   missing fonts are reported and fall back. The desktop ribbon can apply a family to a whole
@@ -520,10 +526,12 @@ browser build has not been tried on a physical phone.
   print folder.
 - **The clipboard carries text, HTML and pictures, through one boundary.** A copied selection
   is one logical clipboard item: rich-text clients receive HTML with headings, marks, links,
-  lists and tables; plain-text clients receive readable text without Markdown syntax. NoteCraft
-  reads HTML before falling back to plain text, and a picture on the clipboard is pasted as a
-  file beside the page. Plain text written in Markdown (headings, lists, quotes, code fences,
-  GFM tables) is read as Markdown (`crates/formats/src/pasted_text.rs`). On its own, a line
+  lists and tables; plain-text clients receive readable text without Markdown syntax, apart
+  from the marks of list lines (`- `, `1. `, `[ ] `). NoteCraft reads HTML before falling back
+  to plain text, and a picture on the clipboard is pasted as a file beside the page. Plain text
+  written in Markdown (headings, lists, quotes, code fences, GFM tables) is read as Markdown
+  (`crates/formats/src/pasted_text.rs`). Lines that start with `[ ]`, `[x]` or a ballot box are
+  to-dos, and on their own they leave the other lines as plain lines. On its own, a line
   that starts with `# ` is proof of Markdown only when a blank line follows it; once other marks
   are found, the text is read as Markdown and such a line is a heading, so unfenced code with `#`
   comments next to a list pastes with headings in it. When the source also offers
@@ -819,7 +827,8 @@ browser build has not been tried on a physical phone.
   platform.
   `cargo run -p notecraft --example pen_check` shows what a pen reports.
 - **Tables are edited cell by cell**: click a cell to write in it, Tab walks along the row
-  and on to the next and grows a row off the end, Escape leaves. While the caret is in a
+  and on to the next and grows a row off the end, Escape leaves. Enter or Alt+Enter starts a new
+  line in the cell, and the row grows to show it. While the caret is in a
   table the ribbon offers a Table tab, as Office does for the thing in hand: rows and
   columns can be added either side of the caret and taken out, and the heading row and the
   last column stay. A drag across cells picks the block between them, which Delete empties
@@ -976,8 +985,8 @@ browser build has not been tried on a physical phone.
 - **Sync conflicts** are only detected by name by the checker; there is no merge or resolve UI.
 - **Cloud storage** (issue #730) works through the provider's own desktop app: File > New and
   File > Open find the local folders of OneDrive, Google Drive, Dropbox, kDrive, Nextcloud,
-  ownCloud and iCloud Drive. Not built: talking to any of these services directly (their web
-  APIs or WebDAV), so Android and the browser demo cannot reach a notebook that is only in the
+  ownCloud, pCloud and iCloud Drive. Not built: talking to any of these services directly (their
+  web APIs or WebDAV), so Android and the browser demo cannot reach a notebook that is only in the
   cloud. On Android, a notebook a sync app keeps in the device's own storage opens with File >
   Open > Browse like any folder. The folder locations are the apps' documented defaults and
   config files, tested with folders laid out the same way, not against every real app on every
