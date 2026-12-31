@@ -25,6 +25,12 @@ resolver = "3"
 # 既有 crate 内（ui-egui src/app/ink_recovery.rs、tests/bitmap_font_color.rs），无新增 crate/app 目录，
 # 显式成员列表（19 项）连续有效；上游 Cargo.toml 仅版本号一行变化（+1/-1）+ epaint 补丁注释更新。
 # Cargo.lock 仅内部 18 个 crate 版本号 0.0.44→0.0.45，外部依赖版本未变（rfd/wgpu-hal 钉版不变）。
+# v0.0.46 升级核验：上游变更 205 文件（41 提交，其中 119 为 docs 文档），新增源文件均在既有 crate 内
+# （engine tests/box_background.rs、tests/calendar_templates.rs、formats/src/merge.rs、model/src/calendar.rs、
+# store/src/page_templates/calendar.rs），无新增 crate/app 目录，显式成员列表（19 项）连续有效；
+# 上游 Cargo.toml 仅版本号一行变化（+1/-1）。Cargo.lock 内部 crate 版本号 0.0.45→0.0.46，
+# 外部依赖仅 windows-sys 0.52.0→0.59.0 升级（arboard 等），rfd/wgpu-hal 钉版不变。
+# 注意：v0.0.46 tag 已由上游 release bot 创建（2026-12-30），但 GitHub Release 页面截至本轮尚未发布，按 tag 推进。
 members = [
     "apps/notecraft-setup",
     "crates/craft-update",
@@ -51,7 +57,7 @@ default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "cr
 exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint", "crates/core", "crates/ui-desktop", "crates/ui-touch", "crates/ui-mobile", "apps/notecraft-touch"]
 
 [workspace.package]
-version = "0.0.45"
+version = "0.0.46"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -192,7 +198,7 @@ debug = 0
 # 不约束本适配层（它需要 unsafe extern "C" 与 from_raw_parts）。
 [package]
 name = "notecraft-hmos"
-version = "0.0.45"
+version = "0.0.46"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
