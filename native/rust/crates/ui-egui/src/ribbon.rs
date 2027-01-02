@@ -1979,6 +1979,91 @@ fn pictures_menu(ui: &mut Ui, t: &Tokens, acts: &mut Vec<Act>) -> bool {
     main.clicked()
 }
 
+/// What Insert > Object lists, in the store's order (`notecraft_store::objects::KINDS`): the
+/// kind's name as the store and the engine know it, and what the row asks for.
+pub(crate) const OBJECT_ROWS: [(&str, &str); 11] = [
+    ("code", "object:code"),
+    ("flowchart", "object:flowchart"),
+    ("sequence", "object:sequence"),
+    ("state", "object:state"),
+    ("class", "object:class"),
+    ("entity", "object:entity"),
+    ("gantt", "object:gantt"),
+    ("mindmap", "object:mindmap"),
+    ("pie", "object:pie"),
+    ("sankey", "object:sankey"),
+    ("equation", "object:equation"),
+];
+
+/// A row's name and icon in Insert > Object.
+fn object_row(id: &str) -> (&'static str, Icon) {
+    match id {
+        "code" => (crate::tl_id!("ui.object_code_block"), Icon::Code),
+        "flowchart" => (crate::tl_id!("ui.object_flowchart"), Icon::Diagram),
+        "sequence" => (crate::tl_id!("ui.object_sequence"), Icon::Diagram),
+        "state" => (crate::tl_id!("ui.object_state"), Icon::Diagram),
+        "class" => (crate::tl_id!("ui.object_class"), Icon::Diagram),
+        "entity" => (crate::tl_id!("ui.object_entity"), Icon::Diagram),
+        "gantt" => (crate::tl_id!("ui.object_gantt"), Icon::Diagram),
+        "mindmap" => (crate::tl_id!("ui.object_mindmap"), Icon::Diagram),
+        "pie" => (crate::tl_id!("ui.object_pie"), Icon::Object),
+        "sankey" => (crate::tl_id!("ui.object_sankey"), Icon::Object),
+        _ => (crate::tl_id!("ui.object_equation"), Icon::Equation),
+    }
+}
+
+/// Insert > Object: one large button, and the list of objects under it, in groups: code,
+/// diagrams, charts and equations (owner, 2026-12-31).
+fn object_menu(ui: &mut Ui, t: &Tokens, acts: &mut Vec<Act>) {
+    use notecraft_store::objects::Group;
+    let resp = big_menu(ui, Icon::Object, crate::tl_id!("ui.object"), crate::tl_id!("ui.object_tip"), t);
+    let popup_id = egui::Popup::default_response_id(&resp);
+    let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    if opened_by_keys(&resp) && !was_open {
+        ui.data_mut(|d| d.insert_temp(first_choice_id(popup_id), true));
+    }
+    egui::Popup::menu(&resp).show(|ui| {
+        egui::Frame::popup(ui.style()).corner_radius(8.0).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            ui.set_min_width(228.0);
+            // In a short window the list scrolls rather than running off the bottom (CodeRabbit
+            // on #1343).
+            let room = (ui.ctx().content_rect().height() - 180.0).max(120.0);
+            egui::ScrollArea::vertical().id_salt("object-menu").max_height(room).min_scrolled_height(room).show(ui, |ui| {
+                let mut heading = None;
+                for (n, (id, act)) in OBJECT_ROWS.iter().enumerate() {
+                    let (label, icon) = object_row(id);
+                    let group = notecraft_store::objects::kind(id).map(|k| k.group);
+                    if group != heading {
+                        if heading.is_some() {
+                            ui.add_space(4.0);
+                        }
+                        let title = match group {
+                            Some(Group::Code) => crate::tl_id!("ui.object_heading_code"),
+                            Some(Group::Diagram) => crate::tl_id!("ui.object_heading_diagrams"),
+                            Some(Group::Chart) => crate::tl_id!("ui.object_heading_charts"),
+                            Some(Group::Equation) | None => crate::tl_id!("ui.object_heading_math"),
+                        };
+                        picker_title(ui, title, t);
+                        heading = group;
+                    }
+                    let row = picture_menu_row(ui, icon, label, t, true);
+                    if n == 0 {
+                        first_choice(ui, popup_id, &row);
+                    }
+                    if row.clicked() {
+                        acts.push(Act::Insert(act));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    // Escape closes the list and gives the keyboard back to the button.
+    if was_open && !egui::Popup::is_id_open(ui.ctx(), popup_id) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        resp.request_focus();
+    }
+}
+
 // i18n-ui-text: label
 fn picture_menu_row(ui: &mut Ui, icon: Icon, label: &str, t: &Tokens, enabled: bool) -> egui::Response {
     let label = crate::tl!(label);
@@ -2264,7 +2349,7 @@ pub const STYLES: [(&str, &str); 12] = [
 /// marker word at the start of the line (`notecraft_model::Tag`).
 pub fn tag_label(tag: Tag) -> String {
     let label = crate::tl!(tag.label());
-    match tag.shortcut() {
+    match crate::keymap::tag_keys(tag) {
         Some(keys) => format!("{label} ({keys})"),
         None => label.to_string(),
     }
@@ -3071,30 +3156,69 @@ fn sticker_gallery(ui: &mut Ui, t: &Tokens, acts: &mut Vec<Act>) {
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let size_id = open_id.with("size");
+                    let mut size = ui.data(|d| d.get_temp::<egui::Vec2>(size_id)).unwrap_or(vec2(CELL * COLUMNS as f32 + 12.0, CELL * 4.0 + 12.0));
+                    let columns = (((size.x + 4.0) / (CELL + 4.0)).floor() as usize).clamp(2, 8);
+                    ui.set_max_width(size.x);
                     picker_title(ui, crate::tl_id!("ui.stickers_gallery"), t);
-                    egui::Grid::new(open_id.with("grid")).spacing(vec2(4.0, 4.0)).show(ui, |ui| {
-                        for (n, sticker) in crate::stickers::ALL.iter().enumerate() {
-                            let (rect, cell) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
-                            first_choice(ui, open_id, &cell);
-                            if cell.hovered() || cell.has_focus() {
-                                ui.painter().rect_filled(rect, 6.0, t.row_hover);
+                    let tab_id = open_id.with("tab");
+                    let mut tab = ui.data(|d| d.get_temp::<usize>(tab_id).unwrap_or(0));
+                    ui.horizontal_wrapped(|ui| {
+                        for (n, (name, _)) in crate::stickers::COLLECTIONS.iter().enumerate() {
+                            if ui.selectable_label(tab == n, crate::tl!(name)).clicked() {
+                                tab = n;
                             }
-                            if cell.has_focus() {
-                                ui.painter().rect_stroke(rect.shrink(0.5), 6.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
-                            }
-                            egui::Image::from_bytes(format!("bytes://sticker-{}.svg", sticker.id), sticker.svg)
-                                .fit_to_exact_size(vec2(CELL - 12.0, CELL - 12.0))
-                                .paint_at(ui, rect.shrink(6.0));
-                            let label = crate::tl!(sticker.label);
-                            let enabled = ui.is_enabled();
-                            cell.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-                            if cell.on_hover_text(label).clicked() {
-                                acts.push(Act::Sticker(sticker.id));
-                                picked = true;
-                            }
-                            if n % COLUMNS == COLUMNS - 1 {
-                                ui.end_row();
-                            }
+                        }
+                    });
+                    ui.data_mut(|d| d.insert_temp(tab_id, tab));
+                    let shown = crate::stickers::COLLECTIONS[tab].1.clone();
+                    egui::ScrollArea::vertical()
+                        .max_height(size.y)
+                        .auto_shrink([false, true])
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                        .show(ui, |ui| {
+                            egui::Grid::new(open_id.with(("grid", tab, columns))).spacing(vec2(4.0, 4.0)).show(ui, |ui| {
+                                for (n, sticker) in crate::stickers::ALL[shown].iter().enumerate() {
+                                    let (rect, cell) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+                                    first_choice(ui, open_id, &cell);
+                                    if cell.hovered() || cell.has_focus() {
+                                        ui.painter().rect_filled(rect, 6.0, t.row_hover);
+                                    }
+                                    if cell.has_focus() {
+                                        ui.painter().rect_stroke(rect.shrink(0.5), 6.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
+                                    }
+                                    egui::Image::from_bytes(format!("bytes://sticker-{}.svg", sticker.id), sticker.svg)
+                                        .fit_to_exact_size(vec2(CELL - 12.0, CELL - 12.0))
+                                        .paint_at(ui, rect.shrink(6.0));
+                                    let label = crate::tl!(sticker.label);
+                                    let enabled = ui.is_enabled();
+                                    cell.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+                                    if cell.on_hover_text(label).clicked() {
+                                        acts.push(Act::Sticker(sticker.id));
+                                        picked = true;
+                                    }
+                                    if n % columns == columns - 1 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                        let (rect, grip) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::drag());
+                        let colour = if grip.hovered() || grip.dragged() { t.accent } else { t.container_border };
+                        for k in 1..=3 {
+                            let o = k as f32 * 4.0;
+                            ui.painter().line_segment(
+                                [rect.right_bottom() - vec2(o, 1.0), rect.right_bottom() - vec2(1.0, o)],
+                                egui::Stroke::new(1.2, colour),
+                            );
+                        }
+                        grip.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, crate::tl_id!("ui.resize_stickers")));
+                        if grip.dragged() {
+                            size += grip.drag_delta();
+                            size.x = size.x.clamp(CELL * 2.0 - 4.0, CELL * 8.0 - 4.0);
+                            size.y = size.y.clamp(CELL * 2.0, CELL * 7.0);
+                            ui.data_mut(|d| d.insert_temp(size_id, size));
                         }
                     });
                 });
@@ -3364,7 +3488,7 @@ fn tag_row(ui: &mut Ui, tag: Tag, height: f32, t: &Tokens) -> egui::Response {
     // colour as a menu draws it, so the names line up and the keys can be scanned on their own.
     // A screen reader still hears the name with its keys.
     let name_text = crate::tl!(tag.label());
-    let keys = tag.shortcut();
+    let keys = crate::keymap::tag_keys(tag);
     let keys_w = keys.map_or(0.0, |k| painter.layout_no_wrap(k.to_string(), egui::FontId::proportional(11.5), t.muted).size().x + 8.0);
     let name_room = (rect.width() - 26.0 - keys_w - 4.0).max(20.0);
     painter.with_clip_rect(Rect::from_min_size(egui::pos2(rect.min.x + 26.0, rect.min.y), vec2(name_room, rect.height()))).text(
@@ -3805,6 +3929,12 @@ fn insert_tab(ui: &mut Ui, view: &View<'_>, t: &Tokens, acts: &mut Vec<Act>) {
             }
         }
     });
+    // NoteCraft's own group, between Files and Images (owner, 2026-12-31): code, a diagram, a
+    // chart or an equation, kept as its source, so it can be read and changed in any editor
+    // rather than being a picture of one, and drawn in the page.
+    group(ui, crate::tl_id!("ui.objects"), t, |ui| {
+        object_menu(ui, t, acts);
+    });
     group(ui, crate::tl_id!("ui.images"), t, |ui| {
         if screen_clip_menu(ui, t, acts) {
             acts.push(Act::ScreenClip);
@@ -3883,11 +4013,6 @@ fn insert_tab(ui: &mut Ui, view: &View<'_>, t: &Tokens, acts: &mut Vec<Act>) {
         }
     });
     group(ui, crate::tl_id!("ui.more_2"), t, |ui| {
-        // NoteCraft's own addition to OneNote's group: a diagram kept as its source, so it
-        // can be read and changed in any editor rather than being a picture of one.
-        if big(ui, Icon::Diagram, crate::tl_id!("ui.diagram"), crate::tl_id!("ui.a_mermaid_diagram_kept_as_its_source"), t).clicked() {
-            acts.push(Act::Insert("diagram"));
-        }
         sticker_gallery(ui, t, acts);
     });
 }
@@ -6251,6 +6376,18 @@ mod tests {
     }
 
     use super::*;
+
+    /// Insert > Object lists every kind the store can put in a page, in the store's order, and
+    /// each row asks for its own.
+    #[test]
+    fn the_object_menu_lists_every_kind_of_object_in_order() {
+        let ids: Vec<&str> = OBJECT_ROWS.iter().map(|(id, _)| *id).collect();
+        let kinds: Vec<&str> = notecraft_store::objects::KINDS.iter().map(|k| k.id).collect();
+        assert_eq!(ids, kinds);
+        for (id, act) in OBJECT_ROWS {
+            assert_eq!(act, format!("object:{id}"));
+        }
+    }
     use crate::theme::Theme;
 
     #[test]

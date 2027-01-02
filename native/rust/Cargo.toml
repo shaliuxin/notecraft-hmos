@@ -31,6 +31,15 @@ resolver = "3"
 # 上游 Cargo.toml 仅版本号一行变化（+1/-1）。Cargo.lock 内部 crate 版本号 0.0.45→0.0.46，
 # 外部依赖仅 windows-sys 0.52.0→0.59.0 升级（arboard 等），rfd/wgpu-hal 钉版不变。
 # 注意：v0.0.46 tag 已由上游 release bot 创建（2026-12-30），但 GitHub Release 页面截至本轮尚未发布，按 tag 推进。
+# v0.0.47 升级核验：上游变更 141 文件（22 提交，其中 assets 72、docs 6、i18n 23），新增 vendor/usvg（vendored
+# usvg 0.45.1，已入 exclude/[patch.crates-io]），新增源文件 crates/ui-egui/src/drawing_picture.rs
+# 及 .github/scripts/*.sh 测试脚本，均在既有 crate/目录内；crates/（23 项）与 apps/（4 项）目录集合
+# 连续一致，无新增 crate/app 目录，显式成员列表（19 项）有效。
+# 上游根 Cargo.toml 仅 3 处增量：exclude 加 vendor/usvg、版本号 0.0.46→0.0.47、[patch.crates-io]
+# 加 usvg = { path = "vendor/usvg" }。crates/ui-egui/Cargo.toml 新增直接依赖 usvg/resvg =0.45.1
+# 与 base64 =0.22（均已在 v0.0.46 锁文件中，经 egui_extras 间接引入）。
+# Cargo.lock 内部 18 个 notecraft/craft-voice crate 版本号 0.0.46→0.0.47；wgpu/wgpu-hal 仍钉 30.0.1，
+# OHOS GLES 补丁副本（third_party/wgpu-hal-30.0.1）继续有效。
 members = [
     "apps/notecraft-setup",
     "crates/craft-update",
@@ -54,10 +63,10 @@ members = [
 ]
 default-members = ["crates/craft-update", "crates/diagram", "crates/engine", "crates/formats", "crates/import", "crates/ink", "crates/input-language", "crates/math", "crates/model", "crates/ocr", "crates/onenote", "crates/proofing", "crates/search", "crates/store", "crates/text", "crates/ui-egui", "crates/voice-core", "crates/voice-runtime"]
 # Patched dependencies, not ours: kept out so their own tests run from their folders (NOTECRAFT.md in each).
-exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint", "crates/core", "crates/ui-desktop", "crates/ui-touch", "crates/ui-mobile", "apps/notecraft-touch"]
+exclude = ["vendor/winit", "vendor/accesskit_winit", "vendor/eframe", "vendor/epaint", "vendor/usvg", "crates/core", "crates/ui-desktop", "crates/ui-touch", "crates/ui-mobile", "apps/notecraft-touch"]
 
 [workspace.package]
-version = "0.0.46"
+version = "0.0.47"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -152,8 +161,13 @@ accesskit_winit = { path = "vendor/accesskit_winit" }
 # eframe 0.37.0 refuses accesskit with NativeActivity for the same reason; the patch drops that check.
 eframe = { path = "vendor/eframe" }
 # epaint 0.37.0 lays the words of a right-to-left label out left to right when the space between
-# them comes from another face (#857). See its NOTECRAFT.md.
+# them comes from another face (#857), and draws letters that also have a one-colour bitmap in white
+# (#1069). See its NOTECRAFT.md.
 epaint = { path = "vendor/epaint" }
+# usvg 0.45.1, the SVG reader egui_extras draws SVG pictures and diagrams with, puts the glyph after a
+# cluster of several glyphs (Devanagari's रा) on top of it, and draws a variable face at its default
+# instance (Noto Sans Hebrew's is Thin). See its NOTECRAFT.md.
+usvg = { path = "vendor/usvg" }
 # ===== 鸿蒙补丁 / 兼容层 =====
 # wgpu-hal 30.0.1：OHOS GLES 两处补丁（gles/egl.rs 跳过 surfaceless EGL 平台——XComponent
 # surface 是真实窗口，surfaceless 只能建 pbuffer，swap 全部「成功」但屏幕全黑；
@@ -198,7 +212,7 @@ debug = 0
 # 不约束本适配层（它需要 unsafe extern "C" 与 from_raw_parts）。
 [package]
 name = "notecraft-hmos"
-version = "0.0.46"
+version = "0.0.47"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
